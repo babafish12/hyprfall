@@ -2370,3 +2370,8 @@ def test_a_voice_while_speech_to_text_loads_is_no_problem(service):
         assert await s.talk.transcribe(b"", 16000) == "" and not s.talk.problems
 
     asyncio.run(go())
+
+
+def test_the_sound_goes_off_at_once_only_if_it_was_surely_meant():
+    off = app.Quick(program=("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"))
+    assert app._elsewhere("mach den Ton aus", off) and not app._elsewhere("Ton aus", off)

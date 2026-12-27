@@ -1131,8 +1131,7 @@ class Talk:
         elif interject.waits(words):  # nothing runs that could, so they need a moment themselves
             if self._streaming:
                 self._open_for(self.cfg.talk_followup_s)
-        elif (found := self._quick(words)) is not None and not (unsure and found.desk in ("close", "lock")):
-            # "Mach das Fenster zu" without the name may be about the one in the wall.
+        elif (found := self._quick(words)) is not None and not (unsure and _elsewhere(words, found)):
             self._later(self._quickly(words, found, unsure, unread))
         else:
             self._begin(Job(words, unsure=unsure, writing=self._writes, unread=unread), view)
@@ -1816,6 +1815,12 @@ def _middle(desktop: Desktop, way: str) -> tuple[int, int, int]:
         pass
     far = max(100, round(height * 0.7))
     return x, y, far if way == "down" else -far
+
+
+def _elsewhere(words: str, found: Quick) -> bool:
+    """Without the name, "mach das Fenster zu" may be about the one in the
+    wall and "mach den Ton aus" about the television."""
+    return found.desk in ("close", "lock") or "set-mute" in found.program and len(words.split()) > 2
 
 
 def _screen_name(view: View | Desktop) -> str:

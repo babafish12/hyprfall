@@ -40,6 +40,8 @@ _OPEN = (
 _DOWN, _UP = r"(?:runter|nach unten|herunter|weiter|down)", r"(?:hoch|nach oben|rauf|hinauf|zurück|up)"
 _SCROLL = r"(?:scroll(?:e|en|t)?|blätter(?:e|n)?|geh(?:e)?)"
 _LITTLE = r"(?: (?:ein|a) (?:bisschen|wenig|stück|bit|little))?"
+_SOUND_VERB = r"(?:(?:mach|schalt|stell|dreh)(?:e)? (?:den |das )?)?"
+_OF_PC = r"(?: (?:auf|an|von|vom|am) (?:dem |meinem )?(?:computer|pc|laptop))?"
 # what they say -> (where it works, what runs)
 _SAYINGS = (
     (r"(?:geh(?:e)? |eine seite )?zurück|(?:go )?back", "browser", "press alt+left"),
@@ -63,7 +65,8 @@ _SAYINGS = (
     (r"einfügen|füge? (?:das |es )?ein|paste(?: that| it)?", "text", "press ctrl+v"),
     (r"(?:mach(?:e)? )?lauter|volume up|louder", "sound", "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 8%+"),
     (r"(?:mach(?:e)? )?leiser|volume down|quieter", "sound", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 8%-"),
-    (r"ton (?:aus|an|ein)|(?:un)?mute(?: the sound)?", "sound", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),
+    (rf"{_SOUND_VERB}ton{_OF_PC} (?:an|ein)|unmute(?: the sound)?", "sound", "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0"),
+    (rf"{_SOUND_VERB}ton{_OF_PC} (?:aus|ab|stumm)|mute(?: the sound)?", "sound", "wpctl set-mute @DEFAULT_AUDIO_SINK@ 1"),
     (r"(?:musik|video|lied|song|wiedergabe) (?:pausieren|anhalten|stoppen|weiter|fortsetzen)|"
      r"(?:pausiere|stoppe?) (?:die |das |den )?(?:musik|video|lied|song|wiedergabe)|pause (?:the )?(?:music|video|song)|"
      r"spiel(?:e)? (?:die musik )?weiter|resume (?:the )?(?:music|video|song)", "sound", "playerctl play-pause"),
