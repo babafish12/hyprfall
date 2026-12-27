@@ -25,10 +25,10 @@ from .listen import alike
 # What an app is for, by its window class or program, and how people say so.
 KINDS = {
     "browser": re.compile(
-        r"(?i)firefox|librewolf|waterfox|floorp|zen|chrom|brave|vivaldi|opera|edge|helium|epiphany|qutebrowser|falkon|"
+        r"(?i)firefox|librewolf|waterfox|floorp|\bzen\b|chrom|brave|vivaldi|opera|edge|helium|epiphany|qutebrowser|falkon|"
         r"browser"
     ),
-    "terminal": re.compile(r"(?i)term|kitty|alacritty|foot|konsole|ghostty|\bst\b"),
+    "terminal": re.compile(r"(?i)term|kitty|alacritty|\bfoot(?:client)?\b|konsole|ghostty|\bst\b"),
     "files": re.compile(r"(?i)nautilus|thunar|dolphin|\bnemo|pcmanfm|\bcaja|krusader|spacefm|files\b"),
     "editor": re.compile(
         r"(?i)\bcode\b|codium|cursor|\bzed|sublime|\bkate\b|gedit|text-?editor|mousepad|pluma|neovide|emacs|jetbrains|"
@@ -52,7 +52,10 @@ _CONTENT = set("musik music mail mails email emails dateien files".split())  # s
 _NO_NAMES = set(
     "sh bash env python python3 flatpak snap java electron node wine xdg-open desktop app client main".split()
 )
-_UNSEEN = re.compile(r"(?i)private brows|privates? (?:fenster|surfen|browsen|modus)|inkognito|incognito|inprivate")
+_UNSEEN = re.compile(
+    r"(?i)private brows|\bprivate?[rs]? (?:fenster|surfen|browsen|modus|window|mode)|\(private?\)|"
+    r"inkognito|incognito|inprivate"
+)
 
 _hidden: tuple[str, ...] = ()
 
@@ -89,7 +92,9 @@ def title(window: dict, most: int = 40) -> str:
     text = " ".join(str(window.get("title") or "").split()).replace('"', "'")
     if is_private(window, _hidden) or _UNSEEN.search(text):
         return ""
-    text = binds.command(text) if KINDS["terminal"].search(str(window.get("class"))) else binds.clean(text)
+    if KINDS["terminal"].search(str(window.get("class"))):
+        text = binds.command(re.sub(r"^\W+(?=\w)", "", text))
+    text = binds.clean(text)
     return text if len(text) <= most else f"{text[: most - 1].rstrip()}…"
 
 
@@ -208,7 +213,11 @@ class Desktop:
         front, else the one used last."""
         if not bare(name):
             return self.in_front()
-        windows = [w for app in self.matching(name) for w in app.windows]
+        try:
+            windows = [w for app in self.matching(name) for w in app.windows]
+        except NotDone:
+            if not (windows := self._with_title(name)):
+                raise
         return next((w for w in windows if w is self.front), min(windows, key=lambda w: w.get("focusHistoryID", 0)))
 
     def knows(self, name: str) -> bool:
@@ -220,13 +229,15 @@ class Desktop:
 
     def titled(self, words: str) -> dict:
         """The one window of the app that is called so, else the one with
-        these words in its title. Claude knows titles as `title` tells them."""
-        said = " ".join(words.lower().split()).rstrip("….")
-        found = []
-        if said and not self.knows(words):
-            titles = [(w, " ".join(str(w.get("title")).split()), title(w, 200)) for w in self.windows]
-            found = [w for w, whole, told in titles if said in whole.lower() or said in told.lower()]
+        these words in its title."""
+        found = [] if self.knows(words) else self._with_title(words)
         return self._one(found or [w for app in self.matching(words) for w in app.windows], words)
+
+    def _with_title(self, words: str) -> list[dict]:
+        """Claude knows the titles as `title` tells them, maybe cut."""
+        said = " ".join(words.lower().split()).rstrip("….")
+        titles = [(w, " ".join(str(w.get("title")).split()), title(w, 200)) for w in self.windows]
+        return [w for w, whole, told in titles if said and (said in whole.lower() or said in told.lower())]
 
     def _one(self, windows: list[dict], name: str) -> dict:
         """The one they must mean: the only one there is, else the one in
@@ -239,17 +250,16 @@ class Desktop:
             'Take one with window "words of its title", or all'
         )
 
-    def to_close(self, name: str) -> OpenApp:
-        """The one app they mean with all its windows. Of a terminal only one
-        window: each of them has something else in it."""
+    def to_close(self, name: str) -> tuple[OpenApp, list[dict]]:
+        """The one app they mean, and which windows of it: all, but of a
+        terminal only one. Each of those has something else in it."""
         apps = self.matching(name)
         if len(apps) > 1:
-            likely = [a for a in apps if self.front in a.windows] or [
-                a for a in apps if any(map(self.on_screen, a.windows))
-            ]
+            seen = [a for a in apps if any(map(self.on_screen, a.windows))]
+            likely = [a for a in apps if self.front in a.windows] or seen
             if len(likely) != 1:
                 raise NotDone(f"{name!r} can be {', '.join(a.name for a in apps)}: say which one, or all")
             apps = likely
-        if KINDS["terminal"].search(str(apps[0].windows[0].get("class"))):
-            return OpenApp(apps[0].name, [self._one(apps[0].windows, apps[0].name)])
-        return apps[0]
+        app = apps[0]
+        one = KINDS["terminal"].search(str(app.windows[0].get("class")))
+        return app, [self._one(app.windows, app.name)] if one else app.windows

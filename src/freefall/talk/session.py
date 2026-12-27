@@ -24,7 +24,7 @@ _SLEEP = (
 )
 _SAID = {
     "shutdown": (
-        rf"fahre? {_IT} (?:ganz |komplett )?(?:herunter|runter|hinunter)",
+        rf"fahr[et]? {_IT} (?:ganz |komplett )?(?:herunter|runter|hinunter)",
         rf"{_IT} (?:herunter|runter) ?fahren",
         rf"(?:schalte?|mache?) {_IT} (?:ganz |komplett )?(?:aus|ab)",
         rf"{_IT} (?:aus|ab) ?(?:schalten|machen)",
@@ -58,7 +58,7 @@ _MENU = re.compile(
 )
 _POLITE = re.compile(
     r"\b(?:hey|hallo|ok|okay|so|also|bitte|mal|doch|jetzt|gleich|sofort|einfach|dann|danach|(?:du )?kannst(?: du)?|"
-    r"könntest du|würdest du|please|now|right now|then|just|can you|could you|would you|for me|für mich)\b"
+    r"könntest du|würdest du|please|now|right now|then|just|can you|could you|would you|for me|für mich|mir)\b"
 )
 # Not now, not for sure, or somebody else's words.
 _BUT = re.compile(
@@ -68,7 +68,8 @@ _BUT = re.compile(
     r"schreib\w*|tipp\w*|diktier\w*|übersetz\w*|heisst|bedeutet|frag\w*|sag\w*|write|type|translate|means?|ask|say\w*|tell)\b"
 )
 _FORCED = (
-    r"(?:erzwing\w*|erzwung\w*|zwing\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|abschie(?:ss|ß)\w*|abwürg\w*|forc\w+)"
+    r"(?:erzwing\w*|erzwung\w*|zwing\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|forc\w+|abschie(?:ss|ß)\w*|abwürg\w*|"
+    r"(?:schie(?:ss|ß)|würg)e? .{1,30} ab)"
 )
 _GENTLY = re.compile(rf"(?i)\b(?:nicht|kein\w*|ohne|not|don'?t|without)(?: \w+){{0,2}} {_FORCED}\b")
 _BY_FORCE = re.compile(rf"(?i)\b{_FORCED}\b")

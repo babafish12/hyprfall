@@ -274,6 +274,18 @@ def test_a_config_that_never_ends_or_is_broken(config, ending, monkeypatch):
         assert recorded["binds"][0]["args"] == ["kitty"]
 
 
+@needs_lua
+def test_a_key_that_never_comes_back_costs_only_itself(config):
+    recorded = record(
+        config,
+        """
+        hl.bind("SUPER + X", function() hl.dispatch(hl.dsp.window.close()) while true do end end)
+        hl.bind("SUPER + Q", function() hl.exec_cmd("kitty") end)
+        """,
+    )
+    assert [[e["does"] for e in item["effects"]] for item in recorded["binds"]] == [["window.close"], ["exec_cmd"]]
+
+
 def test_without_lua_the_running_hyprland_still_knows_most(config, hyprland, monkeypatch):
     monkeypatch.setattr(recording.shutil, "which", lambda name: None)
     assert record(config) == {}

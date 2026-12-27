@@ -220,6 +220,8 @@ def test_of_several_terminals_one_is_closed_only_if_it_is_clear_which(desktop):
     assert [w["title"] for w in there.windows] == ["", "nvim notes.txt"]
     there = desktop(window("firefox"), *terminals)
     assert run("close all terminals").what == "closed kitty (2 windows)" and open_now(there) == ["firefox@1"]
+    there = desktop(*terminals)
+    assert run('close "kitty"').what == "closed one of 2 kitty windows" and there.windows[0]["title"] == "htop"
 
 
 def test_nothing_is_closed_for_a_name_that_no_window_has(desktop):
@@ -238,12 +240,11 @@ def test_everything_is_closed_only_when_they_said_everything(desktop):
     assert run("close all", "schliess alles").what == "closed all windows (2 windows)" and not there.windows
 
 
-def test_a_workspace_and_the_others(desktop):
-    there = desktop(window("kitty"), window("firefox"), window("Spotify", ws=2), window("Code", pinned=True))
-    assert run("close others").what == "closed the other windows here"
-    assert open_now(there) == ["kitty@1", "Spotify@2", "Code@1"]
-    assert run("close workspace 2").what == "closed everything on workspace 2"
-    assert run("close workspace 7").problem and open_now(there) == ["kitty@1", "Code@1"]
+def test_everything_on_a_workspace(desktop):
+    there = desktop(window("kitty"), window("firefox"), window("Spotify", ws=2), window("Code", ws=2, pinned=True))
+    assert run("close workspace 2").what == "closed everything on workspace 2"  # a pinned one is on all of them
+    assert run("close workspace 7").problem and open_now(there) == ["kitty@1", "firefox@1", "Code@2"]
+    assert run("close workspace").problem is None and open_now(there) == ["Code@2"]
 
 
 def test_an_app_that_asks_first_stays_and_that_is_told(desktop):
@@ -277,6 +278,7 @@ def test_force_takes_their_own_word(desktop):
     there = desktop(window("Code", closes="never"), window("kitty"))
     for said in ("schliess Code", "schliess Code, aber nicht mit Gewalt", "close it without force"):
         assert "their own word" in run('kill "Code"', said).problem
+    assert session.asks_for_force("Schieß Code einfach ab") and session.asks_for_force("force quit Code")
     assert run('kill "Code"', "Schliess Code, erzwing es").what == "killed Visual Studio Code"
     assert open_now(there) == ["kitty@1"]
 
@@ -297,7 +299,7 @@ def test_force_takes_nothing_else_with_it(desktop):
     "said, way",
     [
         ("Fahr den Computer herunter.", "shutdown"),
-        ("Fahr bitte den Rechner runter", "shutdown"),
+        ("Fahr mir bitte den Rechner runter", "shutdown"),
         ("Kannst du den PC ausschalten?", "shutdown"),
         ("Schalt den Laptop aus", "shutdown"),
         ("Shut down the computer", "shutdown"),
@@ -413,6 +415,8 @@ def test_windows_and_workspaces(desktop):
     assert run("workspace 3").what == "went to workspace 3" and there.on == "3"
     assert run("workspace 3").what == "was on workspace 3 already"
     assert run('focus "Spotify"').what == "went to Spotify" and there.front == "0x3"
+    there.windows[1]["title"] = "Rechnung 2031 - Mozilla Firefox"
+    assert run('focus "rechnung 20…"').what == "went to Firefox" and run("focus spotify").problem is None
     assert run("send 5").what == "moved Spotify to workspace 5" and "follow = true" in there.done[-1]
     assert run('send "Firefox" 6').problem is None and "follow = false" in there.done[-1]
     assert run('minimize "kitty"').problem is None and open_now(there)[0] == "kitty@special:minimized"
@@ -455,11 +459,13 @@ def test_what_the_settings_about_asking_call_it():
 
 def test_titles_give_away_nothing(desktop):
     title = open_windows.title
-    assert title(window("firefox", "Bank - Mozilla Firefox Private Browsing")) == ""
+    for name in ("Mozilla Firefox Private Browsing", "Firefox Privater Modus", "Brave (Privat)", "Edge [InPrivate]"):
+        assert title(window("firefox", f"Bank - {name}")) == ""
     assert title(window("org.keepassxc.KeePassXC", "Passwords")) == ""
     assert title(window("kitty", "mysql -u root -phunter2 shop")) == "mysql"
     assert "abc123def456" not in title(window("firefox", "Reset token=abc123def456 - Shop"))
     assert title(window("firefox", "Wetter")) == "Wetter"
+    assert title(window("kitty", "✳ Türen streichen")) == "Türen streichen"  # some programs write what they are at
     open_windows.hide(["Firefox"])
     assert title(window("firefox", "Wetter")) == ""
 
@@ -492,6 +498,7 @@ def quick(desktop, monkeypatch):
         ("Schliess den Browser", 'close "browser"'),
         ("Schliess das Firefox-Fenster", 'close window "firefox"'),
         ("Schliesse das Fenster.", "close"),
+        ("Also schliess mir mal das Fenster", "close"),
         ("Fenster schliessen", "close"),
         ("Mach das zu", "close"),
         ("close the window", "close"),
@@ -503,6 +510,7 @@ def quick(desktop, monkeypatch):
         ("auf die 3. Arbeitsfläche", "workspace 3"),
         ("Zur zweiten Arbeitsfläche", "workspace 2"),
         ("switch to workspace three", "workspace 3"),
+        ("Zurück zu Arbeitsfläche 2", "workspace 2"),
         ("Nächste Arbeitsfläche", "workspace next"),
         ("eine Arbeitsfläche zurück", "workspace previous"),
         ("Öffne eine neue Arbeitsfläche", "workspace empty"),
@@ -520,6 +528,7 @@ def quick(desktop, monkeypatch):
         ("Wechsle zu Spotify", 'focus "spotify"'),
         ("Wechsle zum Terminal", 'focus "terminal"'),
         ("Nächstes Fenster", "focus next"),
+        ("Wechsle zum anderen Fenster", "focus last"),
         ("Sperr den Bildschirm", "lock"),
     ],
 )

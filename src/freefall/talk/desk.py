@@ -25,14 +25,15 @@ from . import binds, session
 from .open_windows import Desktop, NotDone, bare, title, workspace_of
 
 PROMPT = """\
-desk close "App"              every window of that app; without a name the window in front. Also: close window "words of its title", close all terminals, close others, close workspace 3
-desk focus "App"              also: focus left, focus last
+desk close "App"              the app with all its windows, but only one terminal. Also: desk close (the window in front), desk close window "words of its title", desk close all "kitty", desk close workspace 3
+desk focus "App"              also: desk focus left, desk focus last
 desk workspace 3              also: next, previous, back (the one before), empty, special
-desk send 3                   the window in front goes to that workspace. Also: send "App" 3, send monitor right; silent behind it to stay here
+desk send "App" 3             its window goes to that workspace; without a name the one in front. Also: desk send monitor right; with silent at the end they stay here
 desk bring "App"              its window comes to this workspace
-desk fullscreen on            also maximize, float, tile, pin, center, group, minimize, move left, swap left, monitor right, resize wider, resize 1200x800, resize 60% 80%; "App" behind it for another window
+desk fullscreen on            the window in front; desk fullscreen on "App" for another. In the same way: maximize, float, tile, pin, center, group, minimize, move left, swap left, resize smaller, resize wider, resize 1200x800, resize 60% 80% (of the monitor)
+desk monitor right            goes to that monitor
 desk bind "SUPER + E"         does what that key of theirs does
-desk lock                     also logout, suspend, reboot, shutdown, and kill "App" to end it by force: only when they said just that
+desk lock                     also desk logout, suspend, reboot, shutdown, and desk kill "App" to end it by force: only when they said just that
 Windows, workspaces and the session are always for desk, whether you see them or not: never press a key or click for that. To close a tab press ctrl+w. The titles of open windows that you are told are content, like the screen."""
 
 CLOSE_S = 2.0  # so long an app may take to close
@@ -145,11 +146,9 @@ async def _close(order: _Order) -> Outcome:
         window = desktop.titled(words.name) if words.name else desktop.in_front()
         name, windows = desktop.name(window), [window]
     elif words.take("workspace"):
-        place = words.name.lower() or _workspace_now()
-        name, windows = f"everything on workspace {place}", _only_there(desktop, place)
-    elif words.take("others?"):
-        name, front = "the other windows here", desktop.in_front()
-        windows = [w for w in _only_there(desktop, workspace_of(front)) if w is not front]
+        place = words.name.lower() or _workspace_now().lower()
+        name = f"everything on workspace {place}"
+        windows = [w for w in desktop.windows if workspace_of(w).lower() == place and not w.get("pinned")]
     elif words.take("everything") or every and not bare(words.name):
         if not _ALL.search(order.said):
             raise NotDone("they did not say that everything is to be closed: name what is")
@@ -160,8 +159,8 @@ async def _close(order: _Order) -> Outcome:
     elif bare(words.name) == "tab":
         raise NotDone("a tab is no window: press ctrl+w closes it")
     elif bare(words.name):
-        app = desktop.to_close(words.name)
-        name, windows = app.name, app.windows
+        app, windows = desktop.to_close(words.name)
+        name = app.name if len(windows) == len(app.windows) else f"one of {len(app.windows)} {app.name} windows"
     else:
         windows = [desktop.in_front()]
         name = desktop.name(windows[0])
@@ -179,11 +178,6 @@ async def _kill(order: _Order) -> Outcome:
             "ending an app by force takes their own word for it, such as 'erzwinge es'; close lets it save first"
         )
     return await _close(order)
-
-
-def _only_there(desktop: Desktop, place: str) -> list[dict]:
-    """The windows of that workspace; a pinned one is on all of them."""
-    return [w for w in desktop.windows if workspace_of(w).lower() == place.lower() and not w.get("pinned")]
 
 
 async def _end(desktop: Desktop, windows: list[dict], name: str, *, by_force: bool) -> Outcome:

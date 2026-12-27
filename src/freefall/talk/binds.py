@@ -290,7 +290,7 @@ _SECRET = re.compile(
 _TELLS = re.compile(r"(?i)passw|passphrase|secret|token|api-?key|bearer|credential|\bpwd\b|\botp\b|\bpin\b")
 _TAKES_VALUE = re.compile(r"-[pPuUkKHWdF]")
 _PLAIN = re.compile(
-    r"[A-Za-z][A-Za-z_.:+-]{0,23}|[-+]?\d{1,5}(?:[.:x]\d{1,5})?[%+-]?[a-z]{0,2}[+-]?|@[A-Z_]{1,24}@|--?[A-Za-z][A-Za-z-]{1,23}"
+    r"[^\W\d](?:[^\W\d]|[.:+-]){0,23}|[-+]?\d{1,5}(?:[.:x]\d{1,5})?[%+-]?[a-z]{0,2}[+-]?|@[A-Z_]{1,24}@|--?[A-Za-z][A-Za-z-]{1,23}"
 )
 _FILLERS = {"ipc", "call"}  # "dms ipc call spotlight toggle"
 

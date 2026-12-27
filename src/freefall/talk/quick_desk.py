@@ -14,7 +14,8 @@ from typing import Callable
 from .open_windows import KINDS, Desktop, bare
 
 _FILLERS = re.compile(
-    r"\b(?:wieder|gleich|sofort|einfach|eben|einmal|ganz|komplett|etwas|(?:ein )?(?:bisschen|wenig|stück)|again|a (?:bit|little))\b"
+    r"\b(?:wieder|gleich|sofort|einfach|eben|einmal|ganz|komplett|etwas|(?:ein )?(?:bisschen|wenig|stück)|mir|nun|also|"
+    r"okay|ok|hey|again|a (?:bit|little)|me)\b"
 )
 
 
@@ -88,20 +89,19 @@ _SCREEN = r"(?:monitor|bildschirm|screen|display)"
 _N = rf"(?:nummer |nr |number )?(?:(?P<digits>\d{{1,2}})|{_any('n', _COUNT)})"
 _NTH = rf"(?:(?P<digits>\d{{1,2}})|{_any('n', _ORDER)})"
 _TO = r"(?:auf|zu|zur|zum|in|an|nach|to|on|onto)"
-_VERB = (
-    r"(?:wechs(?:le|el|ele|eln)|gehe?|springe?|zeige?|öffne|bring|switch|go|jump|open|show|take)(?: (?:mir|mich|me))?"
-)
+_VERB = r"(?:wechs(?:le|el|ele|eln)|gehe?|springe?|zeige?|öffne|bring|switch|go|jump|open|show|take)(?: mich)?"
 _GO = rf"(?:{_VERB} )?(?:{_TO} )?{_THE}"
 _THERE = rf"(?:{_TO} )?{_THE}"
-_GOING = r"(?: (?:wechseln|gehen|springen|öffnen|zeigen|anzeigen))?"
+_GOING = r"(?: (?:wechseln|gehen|springen|öffnen|zeigen|anzeigen|zurück|back))?"
 _CLOSE, _CLOSING = r"(?:schliess(?:e|en|t)?|beende[nt]?|close|quit)", r"(?:schliessen|beenden|zumachen|zu machen)"
 _PUT = r"(?:(?:(?:ver)?schieb|schick|beweg|bring|leg|setz|pack)(?:e|en)?|move|send|put)"
 _FULL = r"(?:voll ?bild(?: ?modus)?|full ?screen(?: mode)?)"
 _THING = rf"(?:{_SCREEN}|computer|rechner|pc|laptop|notebook|sitzung|session)"
 
-# What stands behind `desk`, and what they say for it. {x} is a window or an app.
+# What stands behind `desk`, and what they say for it. {x} is a window or an
+# app, {it} the window in front if that is all they can mean.
 _SAYINGS: tuple[tuple[str, ...], ...] = (
-    ("workspace {n}", rf"{_GO}{_SPACE} {_N}{_GOING}", rf"{_GO}{_NTH} {_SPACE}{_GOING}"),
+    ("workspace {n}", rf"(?:zurück |back )?{_GO}{_SPACE} {_N}{_GOING}", rf"{_GO}{_NTH} {_SPACE}{_GOING}"),
     ("workspace {way}", rf"{_GO}{_any('way', _NEXT)} {_SPACE}{_GOING}"),
     ("workspace next", rf"(?:eine |one )?{_SPACE} (?:weiter|vor|forward)"),
     ("workspace previous", rf"(?:eine |one )?{_SPACE} (?:zurück|back)"),
@@ -115,7 +115,7 @@ _SAYINGS: tuple[tuple[str, ...], ...] = (
     ("send {x} monitor {way}", rf"{_PUT} {_X} {_THERE}{_any('way', _TURN, _OTHER)} {_SCREEN}"),
     ("move {way} {x}", rf"{_PUT} {_X} (?:nach )?{_any('way', _TURN)}"),
     ("bring", rf"(?:hole?|bringe?) {_WINDOW} (?:zurück|back)"),
-    ("bring {x}", rf"(?:hole?|bringe?)(?: mir)? {_X} (?:her|hierher|hier her|hierhin|zu mir|here)"),
+    ("bring {x}", rf"(?:hole?|bringe?) {_X} (?:her|hierher|hier her|hierhin|zu mir|here)"),
     ("fullscreen off", rf"{_FULL} (?:aus|beenden|verlassen|off)", rf"(?:beende|verlasse?|exit|leave) {_THE}{_FULL}"),
     ("fullscreen", _FULL),
     ("fullscreen on", rf"{_FULL} (?:an|ein|on)", rf"{_WINDOW} (?:auf |ins? |im )?{_FULL}(?: machen)?"),
@@ -140,14 +140,14 @@ _SAYINGS: tuple[tuple[str, ...], ...] = (
         rf"(?:fokus|focus)(?: nach)? {_any('way', _TURN)}",
     ),
     ("focus next", rf"{_GO}(?:nächste[ns]?|next) (?:fenster|window)"),
-    ("focus last", rf"{_GO}(?:letzte[ns]?|vorherige[ns]?|last|previous) (?:fenster|window)"),
+    ("focus last", rf"{_GO}(?:letzte[ns]?|vorherige[ns]?|andere[ns]?|last|previous|other) (?:fenster|window)"),
     ("focus last", rf"{_WINDOW} wechseln", rf"(?:wechsle|wechsel|switch) {_WINDOW}"),
     ("focus {x}", rf"(?:wechs(?:le|el|ele|eln)|gehe?|springe?) (?:zu|zur|zum) {_X}", rf"switch to {_X}"),
     ("focus {x}", rf"(?:fokussiere?|focus|fokus auf) {_X}"),
     ("lock", rf"(?:sperre?|lock) {_THE}{_THING}", rf"{_THE}{_THING} sperren"),
     ("close all {x}", rf"{_CLOSE} (?:alle|all) (?:(?:offenen|my|the|open) )?{_X}", rf"mache? alle {_X} zu"),
     ("close all {x}", rf"alle {_X} {_CLOSING}"),
-    ("close it", rf"mache? {_IT} zu", rf"{_IT} (?:zumachen|zu machen)", r"close it"),
+    ("close {it}", rf"mache? {_IT} zu", rf"{_IT} (?:zumachen|zu machen)", r"close it"),
     ("close {x}", rf"{_CLOSE} {_X}", rf"mache? {_X} zu", rf"{_X} {_CLOSING}", rf"(?P<x>{_WINDOW}) zu"),
 )
 _PATTERNS = tuple((re.compile(rf"(?:{said})\Z"), line) for line, *sayings in _SAYINGS for said in sayings)
@@ -161,24 +161,25 @@ def desk_line(text: str, open_now: Callable[[], Desktop]) -> str:
         if not (match := pattern.match(text)):
             continue
         said = match.groupdict()
-        if line == "close it" or "x" in said:
+        words = {"n": said.get("digits") or _MEANS.get(said.get("n")), "way": _MEANS.get(said.get("way"))}
+        if "{x}" in line or "{it}" in line:
             desktop = desktop or open_now()
-            if (window := _window(said.get("x") or "", line, desktop)) is None:
+            words["x"] = words["it"] = _window(said["x"], line, desktop) if "{x}" in line else _only_the_window(desktop)
+            if words["x"] is None:
                 continue
-            line = line.replace("it", "") if line == "close it" else line.replace("{x}", window)
-        for name in ("n", "way"):
-            word = said.get(name) or ""
-            line = line.replace(f"{{{name}}}", _MEANS.get(word) or said.get("digits") or "")
-        return " ".join(line.split())
+        return " ".join(line.format(**words).split())
     return ""
+
+
+def _only_the_window(desktop: Desktop) -> str | None:
+    """ "" unless "it" could also be a tab or a file."""
+    front = str((desktop.front or {}).get("class") or "")
+    return None if KINDS["browser"].search(front) or KINDS["editor"].search(front) else ""
 
 
 def _window(said: str, line: str, desktop: Desktop) -> str | None:
     """How to write it: "" for the window in front, else the name of an app
     that is open. None if it is neither."""
-    if line == "close it":  # or do they mean the tab, or the file?
-        front = str((desktop.front or {}).get("class") or "")
-        return None if KINDS["browser"].search(front) or KINDS["editor"].search(front) else ""
     said = re.sub(r"^(?:fenster|windows) (?:von|of) ", "", said)
     if re.fullmatch(rf"{_WINDOW}|{_IT}", said):
         unclear = line == "close all {x}" or line == "close {x}" and re.fullmatch(_IT, said)
