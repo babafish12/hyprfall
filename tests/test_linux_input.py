@@ -8,6 +8,8 @@ import socket
 import struct
 import sys
 import threading
+from itertools import pairwise
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,6 +169,114 @@ def test_a_locked_screen_gets_no_input_but_keys_come_up(desk):
             desk.post(e)
     desk.post(OSEvent("key_up", key="cmd"))
     assert keys(desk) == [("key", 125, 1), ("key", 125, 0)]
+
+
+class Way:
+    """The pointer on its way, on a clock of its own."""
+
+    def __init__(self, desk, monkeypatch, wake_late=0.0):
+        self.desk, self.now, self.late = desk, 100.0, wake_late
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(backend, "time", clock)
+
+    def sleep(self, seconds):
+        self.now += seconds + self.late
+
+    def go(self, start, end, steps=10_000) -> tuple[float, list[tuple[float, float]]]:
+        """How long it took and where the pointer was on the way."""
+        self.desk.state["cursor"], began, before = start, self.now, len(self.desk.compositor.got)
+        for n, wait in enumerate(self.desk.way(*end), 1):
+            self.sleep(wait)
+            if n == steps:
+                break
+        self.desk._conn.roundtrip()  # everything has arrived
+        took, self.desk.state["cursor"] = self.now - began, None
+        return took, [(g[1] / 64, g[2] / 64) for g in self.desk.compositor.got[before:] if g[0] == "move"]
+
+
+@pytest.fixture
+def way(desk, monkeypatch):
+    return Way(desk, monkeypatch)
+
+
+@pytest.mark.parametrize("glide", ["instant", "", "warp"])
+def test_the_pointer_jumps_unless_it_is_to_glide(desk, monkeypatch, glide):
+    def asked(*_):
+        raise AssertionError("a jump asks for nothing")
+
+    assert backend.WaylandBackend.glide == "instant"
+    desk.glide = glide
+    monkeypatch.setattr(hypr, "cursor", asked)
+    monkeypatch.setattr(hypr, "monitors", asked)
+    assert list(desk.way(640, 400)) == [] and not [g for g in desk.compositor.got if g[0] == "move"]
+
+
+@pytest.mark.parametrize(
+    "glide, far, seconds",
+    [
+        ("fast", 800, 0.12),
+        ("natural", 800, 0.35),
+        ("natural", 200, 0.175),  # a quarter of the way in half the time
+        ("fast", 3, 0.0),  # already there
+        ("natural", 1800, 0.525),  # as long as it ever takes
+    ],
+)
+def test_a_glide_takes_its_time_by_how_far_it_is(desk, way, glide, far, seconds):
+    desk.glide = glide
+    took, points = way.go((50, 600), (50 + far, 600))
+    assert took == pytest.approx(seconds, abs=0.009) and len(points) == pytest.approx(seconds / 0.008, abs=1.1)
+
+
+def test_a_glide_goes_straight_there_slowly_at_first_and_in_the_end(desk, way):
+    desk.glide = "natural"
+    _, points = way.go((100, 1100), (1700, 300))
+    assert all(y == pytest.approx(1100 - (x - 100) / 2, abs=0.05) for x, y in points)
+    steps = [b[0] - a[0] for a, b in pairwise(points)]
+    top = steps.index(max(steps))
+    assert min(steps) >= 0 and 0.4 < top / len(steps) < 0.6
+    assert steps[0] < max(steps) / 20 and steps[-1] < max(steps) / 20
+    assert points[0] == (100, 1100) and 1690 < points[-1][0] <= 1700
+
+
+def test_a_glide_is_there_in_time_on_a_busy_computer(desk, monkeypatch):
+    desk.glide = "natural"
+    took, points = Way(desk, monkeypatch, wake_late=0.03).go((100, 600), (900, 600))
+    assert took < 0.4 and len(points) < 12
+
+
+def test_a_glide_ends_where_nobody_asks_for_the_next_step(desk, way):
+    desk.glide = "natural"
+    _, points = way.go((100, 600), (900, 600), steps=20)
+    assert len(points) == 20 and 200 < points[-1][0] < 700
+    desk._conn.roundtrip()
+    assert len([g for g in desk.compositor.got if g[0] == "move"]) == 20
+
+
+def test_a_locked_screen_has_no_glide(desk, way):
+    desk.glide, desk.state["locked"] = "natural", True
+    assert way.go((100, 600), (900, 600)) == (0.0, [])
+
+
+def test_a_glide_crosses_from_one_monitor_to_the_next(desk, way, monkeypatch):
+    left = {"id": 0, "x": -1000, "y": 200, "logical_width": 1000, "logical_height": 600}
+    right = {"id": 1, "x": 0, "y": 0, "logical_width": 1920, "logical_height": 1200}
+    monkeypatch.setattr(hypr, "monitors", lambda: [left, right])
+    desk.glide = "fast"
+    _, points = way.go((-900, 700), (1500, 100))
+    # What is sent counts from the corner of the box around both.
+    assert points[0] == (100, 700) and points[-1][0] <= 2500 and points[-1][1] >= 100
+    assert {g[3:] for g in desk.compositor.got if g[0] == "move"} == {(2920 * 64, 1200 * 64)}
+
+
+@pytest.mark.parametrize("glide, moves", [("instant", 1), ("fast", 1), ("natural", 5)])
+def test_a_drag_goes_at_the_pace_of_a_hand_only_if_the_pointer_does(desk, way, glide, moves):
+    desk.glide = glide
+    desk.post(OSEvent("mouse_down", 100, 100, button="left"))
+    before = way.now
+    desk.post(OSEvent("mouse_drag", 180, 100, button="left"))
+    points = [g[1] / 64 for g in desk.compositor.got if g[0] == "move"]
+    assert len(points) == 1 + moves and points == sorted(points) and points[-1] == 180
+    assert way.now - before == pytest.approx(0.032 if glide == "natural" else 0)
 
 
 def test_text_goes_out_as_the_keys_of_the_users_layout(desk):

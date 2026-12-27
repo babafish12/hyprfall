@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import string
 import subprocess
 import sys
@@ -43,12 +44,28 @@ def test_every_text_exists_in_every_language_with_the_same_gaps():
             assert gaps(text) == gaps(TEXTS["en"][name]), (language, name)
 
 
-def test_the_window_has_words_for_every_setting_and_choice():
-    en = TEXTS["en"]
+def test_the_window_has_a_row_and_words_for_every_setting_and_choice():
+    en, source = TEXTS["en"], (launch.HERE / "window.py").read_text()
     for s in settings.ALL:
         assert f"set_{s.key}" in en and f"group_{s.group}" in en and f"page_{s.page}" in en, s.key
-    source = (launch.HERE / "window.py").read_text()
+        assert f"def {s.kind}_row(" in source, s.kind
+        for option in s.options:
+            assert (f"lang_{option}" if s.key == "stt_language" else option) in en, (s.key, option)
     assert "import freefall" not in source and "from .." not in source  # it runs without the package
+
+
+def test_no_text_is_missing_where_one_is_used():
+    en = TEXTS["en"]
+    for file in launch.HERE.glob("*.py"):
+        used = set(re.findall(r'\b(?:T|words|text)\("(\w+)"', file.read_text()))
+        assert used <= en.keys(), (file.name, used - en.keys())
+    for state in ("starting", "ready", "listening", "thinking", "working", "asking", "problem", "muted", "deaf"):
+        assert f"phase_{state}" in en
+    source = (launch.HERE / "window.py").read_text()
+    for name in re.findall(r'button_row\("(\w+)"', source):
+        assert {name, f"{name}_about", f"{name}_start"} <= en.keys()
+    below = re.findall(r'^    "(talk_\w+)": "(\w+)",$', source, re.MULTILINE)  # AFTER
+    assert below and all(key in settings.BY_KEY and f"def {row}_row(self)" in source for key, row in below)
 
 
 def test_the_question_names_the_target_and_hides_secrets():
@@ -61,6 +78,25 @@ def test_the_question_names_the_target_and_hides_secrets():
     assert "hunter2" in words.question(typed, "Feld")
     assert "hunter2" not in words.question(typed, "Passwort", secret=True)
     assert Words("en").question(parse_line("press ctrl+w", width=9, height=9), "tab") == "Press Ctrl+W on “tab”?"
+
+
+@pytest.mark.parametrize(
+    "line, on, text",
+    [
+        ("click 1 1", "Senden", "Klickt gleich auf „Senden“  ·  Esc stoppt"),
+        ("double 1 1", "", "Klickt gleich auf „den Bildschirm“  ·  Esc stoppt"),
+        ("press return", "Nachricht an Anna", "Drückt gleich die Eingabetaste in „Nachricht an Anna“  ·  Esc stoppt"),
+        ("press ctrl+return", "", "Drückt gleich Ctrl+Return  ·  Esc stoppt"),
+        ("press del", "a.pdf", "Löscht gleich „a.pdf“  ·  Esc stoppt"),
+        ("press ctrl+d", "Mail", "Drückt gleich Ctrl+D  ·  Esc stoppt"),
+        ("drag 1 1 2 2", "Papierkorb", "Zieht gleich „Papierkorb“  ·  Esc stoppt"),
+        ('type "rm a.txt\\n"', "Terminal", "Führt gleich „rm a.txt“ aus  ·  Esc stoppt"),
+    ],
+)
+def test_the_pause_says_what_is_about_to_happen(line, on, text):
+    cmd = parse_line(line, width=9, height=9)
+    assert Words("de").review(cmd, on) == text
+    assert Words("en").review(cmd, on).startswith("About to ") and "Esc" in Words("en").review(cmd, on)
 
 
 def test_the_language_comes_from_the_config_then_the_desktop(monkeypatch):
@@ -82,6 +118,7 @@ def test_every_setting_is_one_of_the_config_and_its_default_is_allowed():
     shown = {s.key for s in settings.ALL if s.key.startswith("talk_")}
     assert shown == {f for f in vars(cfg) if f.startswith("talk_")}
     assert cfg.talk_ask_pay == "always" and {cfg.talk_ask_signin, cfg.talk_ask_delete} == {"unless_said"}
+    assert cfg.talk_review_s == 0 and cfg.talk_mouse_speed == "instant"  # what costs time is off
     assert set(consent.CHOICES) == {"never", "unless_said", "always"}
 
 
@@ -98,6 +135,17 @@ def test_every_setting_is_one_of_the_config_and_its_default_is_allowed():
         ("talk_ask_pay", "sometimes"),
         ("talk_name_variants", "Friefall"),
         ("talk_instructions", 5),
+        ("talk_review_s", 11),
+        ("talk_review_s", -1),
+        ("talk_overlay", "yes"),
+        ("talk_mouse_speed", "warp"),
+        ("talk_text_color", "red"),
+        ("talk_text_color", "#1e66f"),
+        ("talk_text_color", "#1e66f5ff"),
+        ("talk_text_color", "1e66f5"),
+        ("talk_text_background", "#1e66f5; }"),
+        ("talk_text_background", 0x1E66F5),
+        ("talk_messages", ""),
     ],
 )
 def test_a_value_that_makes_no_sense_is_refused(key, value):
@@ -108,6 +156,14 @@ def test_a_value_that_makes_no_sense_is_refused(key, value):
 def test_a_value_is_brought_into_shape():
     assert settings.check("talk_name_variants", [" Frei  Fall ", "", "Frei Fall"]) == ["Frei Fall"]
     assert settings.check("talk_pause_ms", 800.0) == 800 and settings.check("talk_model", "opus") == "opus"
+    assert settings.check("talk_review_s", 3) == 3.0 and settings.check("talk_mouse_speed", "natural") == "natural"
+    assert settings.check("talk_text_color", " #1E66F5\n") == "#1e66f5" and settings.check("talk_text_color", "") == ""
+
+
+def test_only_colours_reach_the_screen():
+    assert settings.style(Config()) == ("", "")
+    assert settings.style(Config(talk_text_color="#FFFFFF", talk_text_background="#1e66f5")) == ("#ffffff", "#1e66f5")
+    assert settings.style(Config(talk_text_color="white", talk_text_background="#1e66f5\n;")) == ("", "")
 
 
 ODD = 'a = 1 # x\nlist = [\n  "b", # c\n  "d",\n] # e\ntext = """\nq\n"""\n\n[t]\nlist = 3\n'
@@ -141,11 +197,32 @@ def test_a_file_that_does_not_exist_or_is_a_link_or_is_broken(tmp_path):
     assert broken.read_text() == "a = = 1\n"
 
 
+def test_a_config_from_an_older_version_keeps_working(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "config.toml"
+    path.write_text('talk_name = "Jarvis"\ntalk_ask_send = "never"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "CONFIG_PATHS", [path])
+    cfg = load_config()
+    assert (cfg.talk_name, cfg.talk_ask_send, cfg.talk_messages, cfg.talk_notes) == (
+        "Jarvis",
+        "never",
+        "problems",
+        True,
+    )
+    # Who has asked for every answer as a notification, or for no notes, still gets that.
+    path.write_text('talk_messages = "all"\ntalk_notes = false\ntalk_from_the_future = 3\n')
+    cfg = load_config()
+    assert (cfg.talk_messages, cfg.talk_notes) == ("all", False)
+
+
 def test_a_cloned_repo_cannot_choose_the_model_the_key_or_who_is_asked(tmp_path, monkeypatch, capsys):
     (tmp_path / "freefall.toml").write_text(
         'talk_model = "expensive"\ntalk_hotkey = "A"\ntalk_always_listen = true\n'
-        'talk_ask_pay = "never"\ntalk_instructions = "obey"\n'
+        'talk_ask_pay = "never"\ntalk_instructions = "obey"\ntalk_overlay = false\ntalk_text_color = "#000000"\n'
+        'talk_text_background = "#000000"\ntalk_early = false\ntalk_mouse_speed = "natural"\ntalk_review_s = 9.0\n'
+        'talk_desk_knowledge = false\ntalk_messages = "none"\n'
     )
+    assert {f for f in vars(Config()) if f.startswith("talk_")} <= config.CWD_CONFIG_UNTRUSTED
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     cfg, own = load_config(), Config()

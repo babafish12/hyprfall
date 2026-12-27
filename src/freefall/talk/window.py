@@ -32,9 +32,15 @@ PAGES = (
     ("screen", "video-display-symbolic"),
     ("system", "emblem-system-symbolic"),
 )
+AFTER = {  # setting -> the row below it that is none
+    "talk_name_variants": "learn",
+    "talk_microphone": "level",
+    "talk_memory_minutes": "reset",
+    "talk_text_background": "demo",
+}
 OWN_KEYS = re.compile(r"(?:F\d+|Pause|Scroll_Lock|Insert|Menu|XF86\w+)\Z")  # fine without Super, Ctrl or Alt
 PHASE_COLORS = {"ready": "success", "listening": "success", "thinking": "accent", "working": "accent"}
-PHASE_COLORS |= {"asking": "warning", "problem": "error"}
+PHASE_COLORS |= {"asking": "warning", "problem": "error", "deaf": "error"}
 CSS = """
 .phase { font-size: 22pt; font-weight: 700; }
 .said { font-size: 13pt; }
@@ -241,6 +247,9 @@ class Window(Adw.ApplicationWindow):
         self.said = Gtk.Label(css_classes=["said"], wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=60)
         self.microphone = Gtk.Label(css_classes=["dim-label"], wrap=True, justify=Gtk.Justification.CENTER)
         self.meter = Gtk.LevelBar(min_value=0, max_value=1, width_request=260, halign=Gtk.Align.CENTER)
+        icon = Adw.ButtonContent(icon_name="microphone-sensitivity-muted-symbolic", label=T("mute"))
+        self.mute = Gtk.ToggleButton(child=icon, halign=Gtk.Align.CENTER, tooltip_text=T("mute_about"))
+        self.mute.connect("toggled", lambda b: self._quiet or self.line.send("mute", on=b.get_active()))
         self.stop = Gtk.Button(label=T("stop"), halign=Gtk.Align.CENTER, css_classes=["pill", "destructive-action"])
         self.stop.connect("clicked", lambda _: self.line.send("stop"))
         self.question = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
@@ -248,7 +257,7 @@ class Window(Adw.ApplicationWindow):
             button = Gtk.Button(label=T(name), css_classes=["pill"] + ["suggested-action"] * yes)
             button.connect("clicked", lambda _, yes=yes: self.line.send("answer", yes=yes))
             self.question.append(button)
-        for widget in (self.phase, self.said, self.meter, self.microphone, self.question, self.stop):
+        for widget in (self.phase, self.said, self.meter, self.microphone, self.question, self.stop, self.mute):
             box.append(widget)
         top.add(box)
         page.add(top)
@@ -282,23 +291,31 @@ class Window(Adw.ApplicationWindow):
         if not self.built_for:
             return
         s, settings = self.state, self.state["settings"]
-        self.phase.set_label(T(f"phase_{s['phase']}"))
-        self.phase.set_css_classes(["phase", PHASE_COLORS.get(s["phase"], "dim-label")])
+        # A service from before an update knows neither: it has to be restarted, from here.
+        shown, muted = s.get("indicator", s["phase"]), s.get("muted", False)
+        self.phase.set_label(T(f"phase_{shown}"))
+        self.phase.set_css_classes(["phase", PHASE_COLORS.get(shown, "dim-label")])
         text = s["question"] or (T("quoted", said=s["said"]) if s["said"] else "") or "\n".join(s["problems"])
-        name = settings["talk_name"] if settings["talk_always_listen"] else ""
-        self.said.set_label(text or texts.how_to(T, name, s["key"]))
+        if not text and shown != "deaf":
+            name = settings["talk_name"] if settings["talk_always_listen"] and not muted else ""
+            text = T("how_muted") if muted and not s["key"] else texts.how_to(T, name, s["key"]).replace(" · ", "\n")
+        self.said.set_label(text)
+        self.said.set_visible(bool(text))
         state, label = s["microphone"]
-        self.microphone.set_label(T(f"mic_{state}", label=label))
+        self.microphone.set_label(T("mic_silent" if shown == "deaf" and state == "on" else f"mic_{state}", label=label))
+        self.microphone.set_visible(state != "off" or bool(s["key"]))
         self.meter.set_visible(state == "on")
         self.voice_row.set_visible(state == "on")
         about = T.maybe("set_stt_about")
         if s["download"]:
             about = T("downloading", name=T(s["download"][0]), percent=round(100 * s["download"][1]))
         self.speech_row.set_subtitle(about)
-        self.stop.set_visible(s["phase"] == "working")
+        self.stop.set_visible("working" in (s["phase"], shown))
         self.question.set_visible(s["phase"] == "asking")
+        self.mute.set_visible(muted or settings["talk_always_listen"])
         self.show_past(s["history"])
         self._quiet = True
+        self.mute.set_active(muted)
         for key, show in self.fields.items():
             show(settings[key])
         self._quiet = False
@@ -323,9 +340,9 @@ class Window(Adw.ApplicationWindow):
             self.past.add(row)
             self.past_rows.append(row)
         if not history:
-            row = Adw.ActionRow(title=T("history_empty"), css_classes=["dim-label"])
-            self.past.add(row)
-            self.past_rows.append(row)
+            self.past_rows = [Adw.ActionRow(title=T("history_empty"), css_classes=["dim-label"]), self.demo_row()]
+            for row in self.past_rows:
+                self.past.add(row)
 
     def show_level(self, level):
         if self.built_for:
@@ -344,14 +361,11 @@ class Window(Adw.ApplicationWindow):
                 about = T.maybe(f"group_{name}_about")
                 groups[name] = Adw.PreferencesGroup(title=T(f"group_{name}"), description=about)
                 page.add(groups[name])
+            if setting["key"] == "talk_overlay":
+                groups[name].add(self.bar_row())
             groups[name].add(getattr(self, f"{setting['kind']}_row")(setting))
-            if setting["key"] == "talk_name_variants":
-                groups[name].add(self.learn_row())
-            if setting["key"] == "talk_microphone":
-                self.voice_meter = Gtk.LevelBar(min_value=0, max_value=1, width_request=200, valign=Gtk.Align.CENTER)
-                self.voice_row = Adw.ActionRow(title=T("level"))
-                self.voice_row.add_suffix(self.voice_meter)
-                groups[name].add(self.voice_row)
+            if (after := AFTER.get(setting["key"])) is not None:
+                groups[name].add(getattr(self, f"{after}_row")())
         return page
 
     def change(self, key, value, wait_ms=0):
@@ -493,6 +507,43 @@ class Window(Adw.ApplicationWindow):
         box.append(frame)
         return box
 
+    def color_row(self, setting):
+        """Without a value it is the theme's colour, and only the theme knows
+        which one that is."""
+        row, key = Adw.ActionRow(**self.names_of(setting)), setting["key"]
+        theme = Gtk.Label(label=T("theme_color"), css_classes=["dim-label"])
+        change = Gtk.Button(label=T("change"), valign=Gtk.Align.CENTER)
+        back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        back.set_tooltip_text(T("theme_color_back"))
+        dialog = Gtk.ColorDialog(title=row.get_title(), with_alpha=False)
+        pick = Gtk.ColorDialogButton(dialog=dialog, valign=Gtk.Align.CENTER)
+        for widget in (theme, change, back, pick):
+            row.add_suffix(widget)
+
+        def show(value):
+            color = Gdk.RGBA(0, 0, 0, 0)
+            if value:
+                color.parse(value)
+            pick.set_rgba(color)
+            for widget, with_value in ((theme, False), (change, False), (back, True), (pick, True)):
+                widget.set_visible(with_value == bool(value))
+
+        def picked(*_):
+            color = pick.get_rgba()
+            self.change(key, "#" + "".join(f"{round(255 * c):02x}" for c in (color.red, color.green, color.blue)))
+
+        def chosen(_, result):
+            try:
+                pick.set_rgba(dialog.choose_rgba_finish(result))
+            except GLib.Error:
+                pass  # they have closed it
+
+        pick.connect("notify::rgba", picked)
+        change.connect("clicked", lambda _: dialog.choose_rgba(self, None, None, chosen))
+        back.connect("clicked", lambda _: self.change(key, ""))
+        self.fields[key] = show
+        return row
+
     def keys_row(self, setting):
         row, key = Adw.ActionRow(**self.names_of(setting)), setting["key"]
         shown = Gtk.Label(css_classes=["dim-label"])
@@ -534,6 +585,55 @@ class Window(Adw.ApplicationWindow):
         keys.connect("key-pressed", pressed)
         dialog.add_controller(keys)
         dialog.present(self)
+
+    # --- what stands between the settings
+
+    def level_row(self):
+        self.voice_meter = Gtk.LevelBar(min_value=0, max_value=1, width_request=200, valign=Gtk.Align.CENTER)
+        self.voice_row = Adw.ActionRow(title=T("level"))
+        self.voice_row.add_suffix(self.voice_meter)
+        return self.voice_row
+
+    def bar_row(self):
+        """The symbol in the desktop's own bar. The service knows whether there
+        is such a bar, and puts it there or takes it out."""
+        row = Adw.SwitchRow(title=T("bar"), subtitle=T("bar_about"), sensitive=False)
+
+        def show(answer):
+            if "error" in answer:
+                self.toast(answer["error"])
+            there = answer.get("available", False)
+            row.set_sensitive(there)
+            row.set_subtitle(T("bar_about" if there else "bar_missing"))
+            self._quiet, before = True, self._quiet
+            row.set_active(answer.get("installed", False))
+            self._quiet = before
+
+        def ask(action):
+            row.set_sensitive(False)
+            self.line.send("bar", show, action=action)
+
+        row.connect("notify::active", lambda r, _: self._quiet or ask("install" if r.get_active() else "remove"))
+        ask("status")
+        return row
+
+    def button_row(self, name, clicked):
+        """`name`: of the texts for its title, the line below and the button."""
+        row = Adw.ActionRow(title=T(name), subtitle=T(f"{name}_about"))
+        button = Gtk.Button(label=T(f"{name}_start"), valign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda _: clicked())
+        row.add_suffix(button)
+        return row
+
+    def reset_row(self):
+        return self.button_row("reset", lambda: self.line.send("reset", lambda _: self.toast(T("forgotten"))))
+
+    def demo_row(self):
+        def started(answer):
+            row.set_subtitle(GLib.markup_escape_text(answer.get("error") or T("demo_about")))
+
+        row = self.button_row("demo", lambda: self.line.send("demo", started))
+        return row
 
     def learn_row(self):
         row = Adw.ActionRow(title=T("learn"), subtitle=T("learn_about"))

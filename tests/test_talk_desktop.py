@@ -21,9 +21,11 @@ if sys.platform.startswith("linux"):
     from freefall.act.open_linux import Opened
     from freefall.commands import parse_line
     from freefall.config import Config
+    from freefall.safety.gate import SafetyGate
     from freefall.safety.killswitch import KillSwitch
     from freefall.talk import desktop as d
     from freefall.talk.lines import Step
+    from freefall.talk.words import Words
     from freefall.types import DisplayGeometry
 
     DISPLAY = DisplayGeometry(display_id=0, x=0, y=0, width_pt=1280, height_pt=800, scale=1.0, is_main=True)
@@ -592,6 +594,250 @@ def test_a_blinking_cursor_next_to_the_target_is_the_same_place():
     assert d.same_place(before, now, cmd)
     ImageDraw.Draw(now).rectangle((180, 90, 220, 110), fill="black")
     assert not d.same_place(before, now, cmd)
+
+
+# --- the pause before what sends or deletes
+
+
+@pytest.fixture
+def pausing(watched):
+    """`meanwhile(desk, monitor)` runs while the pause is shown; what it gives
+    back is the answer."""
+
+    def build(request="Schick das an Anna", meanwhile=lambda desk, monitor: None, **more):
+        shown = []
+
+        async def review(text, seconds):
+            shown.append((text, seconds))
+            if (answer := meanwhile(desk, monitor)) is None:
+                await asyncio.sleep(0.05)
+            return answer is not False
+
+        settings = {"answer": False, "review_s": 3, "review": review, "announce": Words("de").review}
+        desk, monitor = watched(request, **{**settings, **more})
+        desk.shown = shown
+        return desk
+
+    return build
+
+
+@pytest.mark.parametrize(
+    "said, line, on, text",
+    [
+        ("Schick das an Anna", "click 640 400", "Senden", "Klickt gleich auf „Senden“"),
+        ("Schick das an Anna", "press return", "Nachricht an Anna", "Drückt gleich die Eingabetaste in „Nachricht an"),
+        ("Veröffentliche den Beitrag", "click 640 400", "Publish", "Klickt gleich auf „Publish“"),
+        ("Schick die Mail ab", "press ctrl+return", "", "Drückt gleich Ctrl+Return"),
+        ("lösch die Datei", "press del", "report.pdf in Files", "Löscht gleich „report.pdf in Files“"),
+        ("lösch die Datei", "press shift+del", "report.pdf in Files", "Löscht gleich „report.pdf in Files“"),
+        ("lösch die Datei", "drag 640 400 700 700", "Trash", "Zieht gleich „Trash“"),
+        ("lösch die Datei im Terminal", 'type "rm a.txt\\n"', "Terminal", "Führt gleich „rm a.txt“ aus"),
+    ],
+)
+def test_who_wants_a_pause_can_stop_what_sends_or_deletes(pausing, said, line, on, text):
+    desk = pausing(said)
+    assert act(desk, (line, on)) == [None] and desk.backend.events and not desk.asked
+    assert len(desk.shown) == 1 and desk.shown[0][0].startswith(text) and desk.shown[0][1] == 3
+    desk = pausing(said, lambda desk, monitor: False)
+    assert "has stopped it" in act(desk, (line, on))[0] and not desk.backend.events
+
+
+def test_nothing_else_has_a_pause(pausing):
+    desk = pausing("schreib Anna, kauf das und schau im Terminal nach", answer=True, asks={"pay": "always"})
+    steps_ = [
+        ("click 640 400", "Weiter"),
+        ('type "Bitte lösch die Datei"', "Nachricht an Anna"),
+        ("press return", "Suchfeld"),
+        ('type "ls\\n"', "Terminal"),
+        ("scroll 640 400 0 100", "Papierkorb"),
+    ]
+    assert act(desk, *steps_) == [None] * len(steps_) and not desk.shown and not desk.asked
+    assert act(desk, ("click 640 400", "Jetzt bezahlen")) == [None] and desk.asked and not desk.shown
+
+
+def test_a_command_in_a_terminal_has_its_pause_when_return_runs_it(pausing):
+    desk = pausing("lösch a.txt im Terminal")
+    assert act(desk, ('type "rm a.txt"', "Terminal")) == [None] and not desk.shown
+    assert act(desk, ("press return", "Terminal")) == [None] and len(desk.shown) == 1
+
+
+def test_a_question_that_was_answered_has_no_pause_as_well(pausing):
+    desk = pausing("schau dir das an", answer=True)
+    assert act(desk, ("click 640 400", "Senden")) == [None] and desk.asked and not desk.shown
+
+
+def test_without_a_pause_nothing_takes_longer(make):
+    pictures = {}
+    for seconds in (0, 0.05):
+        desk = make("Schick das an Anna", review_s=seconds)
+        before = desk.screen.grabs
+        t0 = time.monotonic()
+        assert act(desk, ("click 640 400", "Senden")) == [None] and desk.backend.clicks
+        pictures[seconds] = desk.screen.grabs - before
+        assert time.monotonic() - t0 >= seconds
+    assert pictures[0] == 0 and pictures[0.05] > 0
+
+
+@pytest.mark.parametrize("kind", ["mouse_move", "mouse_down", "key_down"])
+def test_their_hand_in_the_pause_keeps_only_that_step_from_running(pausing, kind):
+    desk = pausing(meanwhile=lambda desk, monitor: monitor.handle(kind, None, False))
+    out = act(desk, ("click 640 400", "Senden"), ("click 1 1", "next"))
+    assert len(out) == 1 and "has stopped it. Do not try another way" in out[0]
+    assert not desk.backend.events and not desk.killswitch.stopped
+
+
+@pytest.mark.parametrize(
+    "meanwhile, why",
+    [
+        (lambda desk, monitor: monitor.handle("key_down", 53, False), "stopped"),
+        (lambda desk, monitor: desk.stop("said"), "stopped"),
+        (lambda desk, monitor: setattr(desk, "void", True), "said something new"),
+        (lambda desk, monitor: setattr(desk.screen, "label", "Delete all"), "the screen changed"),
+        (lambda desk, monitor: desk.front.update(address="0xb"), "the screen changed"),
+    ],
+)
+def test_what_else_ends_the_pause_without_the_step(pausing, meanwhile, why):
+    desk = pausing(meanwhile=meanwhile)
+    out = act(desk, ("click 650 400", "Senden"))
+    assert len(out) == 1 and why in out[0] and not desk.backend.events
+
+
+def test_who_speaks_in_the_pause_is_heard_out(pausing):
+    desk = pausing(meanwhile=lambda desk, monitor: desk.hold())
+
+    async def go():
+        running = asyncio.create_task(desk.run(Step("click 640 400", "Senden")))
+        await asyncio.sleep(0.4)
+        assert desk.shown and not running.done() and not desk.backend.events
+        desk.go_on()  # it was nothing for freefall
+        return await asyncio.wait_for(running, 1)
+
+    assert asyncio.run(go()) is None and desk.backend.clicks
+
+
+def test_what_shows_the_pause_is_gone_before_anything_else_happens(pausing):
+    log = []
+
+    async def review(text, seconds):
+        try:
+            await asyncio.sleep(5)
+        finally:
+            log.append("gone")
+
+    desk = pausing(review=review)
+    desk._trace = lambda line: log.append(line.split(":")[-1].strip())
+
+    async def go():
+        running = asyncio.create_task(desk.run(Step("click 640 400", "Senden")))
+        await asyncio.sleep(0.3)
+        desk.stop("test")
+        return await asyncio.wait_for(running, 1)
+
+    assert asyncio.run(go()) == "stopped" and log[0] == "gone" and "held back" in log
+
+
+def test_the_pause_is_there_without_confirmations_too(pausing):
+    gate = SafetyGate(None, platform="linux", confirmations=False)
+    desk = pausing("mach das", lambda desk, monitor: False, gate=gate)
+    out = act(desk, ("click 640 400", "Senden"))
+    assert desk.shown and not desk.asked and "has stopped it" in out[0] and not desk.backend.events
+
+
+# --- the way of the pointer
+
+
+class Gliding(Backend):
+    """Takes ten steps to get somewhere, from where it is."""
+
+    def __init__(self):
+        super().__init__()
+        self.at, self.ways, self.on_step = 0.0, [], lambda n: None
+
+    def way(self, x, y):
+        self.ways.append((round(x), round(y)))
+        for n in range(1, 11):
+            self.at = n / 10
+            self.on_step(n)
+            yield 0.001
+
+
+@pytest.fixture
+def gliding(watched):
+    def build(*args, **more):
+        desk, monitor = watched(*args, **more)
+        desk.backend = desk.executor.backend = Gliding()
+        return desk, monitor
+
+    return build
+
+
+def test_the_pointer_goes_there_before_the_step(gliding):
+    desk, _ = gliding()
+    lines = [("click 640 400", "A"), ("drag 10 20 300 300", "B"), ("scroll 4 6 0 100", "C"), ("move 8 2", "D")]
+    assert act(desk, *lines, ("press tab", "E"), ('type "a"', "E")) == [None] * 6
+    assert desk.backend.ways == [(640, 400), (10, 20), (4, 6), (8, 2)] and desk.backend.clicks == [(640, 400), (10, 20)]
+
+
+def test_on_another_monitor_it_goes_there(gliding):
+    desk, _ = gliding()
+    desk.display = SECOND
+    desk.saw(d.View(SECOND, Image.new("RGB", (500, 250)), "0xa", frozenset({"bar"})))
+    act(desk, ("click 100 100", "A"))
+    assert desk.backend.ways == desk.backend.clicks == [(1481, 201)]  # the middle of that pixel
+
+
+def test_their_hand_stops_the_pointer_on_its_way_and_then_it_sets_out_again(gliding):
+    desk, monitor = gliding()
+    seen = []
+
+    def step(n):
+        seen.append(n)
+        if len(seen) == 4:
+            monitor.handle("mouse_move", None, False)
+
+    desk.backend.on_step = step
+    assert act(desk, ("click 640 400", "A")) == [None]
+    assert seen == [1, 2, 3, 4, *range(1, 11)] and desk.backend.clicks == [(640, 400)]
+
+
+@pytest.mark.parametrize(
+    "what, why",
+    [
+        (lambda desk, monitor: monitor.handle("key_down", 53, False), "stopped"),
+        (lambda desk, monitor: desk.stop("said"), "stopped"),
+        (lambda desk, monitor: monitor.handle("mouse_down", None, False), "used the mouse or the keyboard"),
+        (lambda desk, monitor: setattr(desk, "void", True), "said something new"),
+    ],
+)
+def test_it_stops_on_the_spot_and_clicks_nothing(gliding, what, why):
+    desk, monitor = gliding()
+    desk.backend.on_step = lambda n: what(desk, monitor) if n == 3 else None
+    out = act(desk, ("click 640 400", "A"))
+    assert why in out[0] and desk.backend.at == 0.3 and not desk.backend.events
+
+
+def test_it_waits_on_its_way_while_somebody_speaks(gliding):
+    desk, _ = gliding()
+    desk.backend.on_step = lambda n: desk.hold() if n == 3 and len(desk.backend.ways) == 1 else None
+
+    async def go():
+        running = asyncio.create_task(desk.run(Step("click 640 400", "A")))
+        await asyncio.sleep(0.2)
+        assert desk.backend.at == 0.3 and not running.done()
+        desk.go_on()
+        return await asyncio.wait_for(running, 1)
+
+    assert asyncio.run(go()) is None and desk.backend.clicks == [(640, 400)]
+
+
+def test_a_way_that_fails_is_no_reason_not_to_click(gliding):
+    desk, _ = gliding()
+
+    def broken(n):
+        raise hypr.HyprlandError("timed out")
+
+    desk.backend.on_step = broken
+    assert act(desk, ("click 640 400", "A")) == [None] and desk.backend.clicks == [(640, 400)]
 
 
 # --- popups

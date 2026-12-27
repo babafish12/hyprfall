@@ -13,8 +13,10 @@ the keys would go into the password field.
 
 from __future__ import annotations
 
+import math
 import time
 from itertools import groupby
+from typing import Iterator
 
 from .. import _hyprland as hypr
 from .._wayland import (
@@ -70,6 +72,14 @@ NO_MODS: frozenset[str] = frozenset()
 SUBPIXELS = 64  # a move is sent in 1/64 pixel, so it lands on the exact one
 REACH_PX = 2.0  # how far off the pointer may be read back
 CLICK_S = 0.02  # a button stays down at least this long
+# How long the pointer is on its way over GLIDE_PX, by `glide`; what is not in
+# here jumps. A longer way takes longer, up to GLIDE_MAX times that.
+GLIDE_S = {"fast": 0.12, "natural": 0.35}
+GLIDE_PX, GLIDE_MAX = 800, 1.5
+GLIDE_STEP_S = 0.008  # about as often as a mouse reports
+# The executor drags in eight parts, 12 ms apart. That is "fast" already; at a
+# hand's pace each part has steps of its own.
+DRAG_STEPS = {"natural": 4}
 # Apps scroll 75 to 120 pixels for one click of a wheel, and far apart for the
 # same number of pixels from a touchpad. So scrolling goes out as wheel clicks.
 WHEEL_CLICKS_PER_LINE = 2 / 3
@@ -100,9 +110,22 @@ def user_keymap() -> Keymap:
     )
 
 
+def _desktop() -> tuple[int, int, int, int]:
+    """Left, top, width and height of the box around all monitors: absolute
+    positions are measured on it."""
+    screens = hypr.monitors()
+    if not screens:
+        raise InputError("no monitor is on")
+    left, top = min(m["x"] for m in screens), min(m["y"] for m in screens)
+    right = max(m["x"] + m["logical_width"] for m in screens)
+    bottom = max(m["y"] + m["logical_height"] for m in screens)
+    return left, top, right - left, bottom - top
+
+
 class WaylandBackend:
     name = "wayland"
     max_type_chars = 1_000
+    glide = "instant"  # how the pointer gets somewhere: instant | fast | natural
 
     def __init__(self) -> None:
         self._keymap = user_keymap()
@@ -163,8 +186,25 @@ class WaylandBackend:
 
     # --- mouse
 
+    def way(self, x: float, y: float) -> Iterator[float]:
+        """The pointer on its way to (x, y), unless it is to jump there. Each
+        step says how long to wait for the next one, and whoever stops asking
+        stops the pointer where it is. It ends just short of (x, y): the event
+        that comes next goes there and makes sure of it, as always."""
+        if self.glide not in GLIDE_S or hypr.locked():
+            return
+        (x0, y0), desktop = hypr.cursor(), _desktop()
+        far = math.dist((x0, y0), (x, y)) / GLIDE_PX
+        seconds, began = GLIDE_S[self.glide] * min(GLIDE_MAX, math.sqrt(far)), time.monotonic()
+        while seconds > GLIDE_STEP_S and (t := (time.monotonic() - began) / seconds) < 1:
+            part = t**3 * (10 - 15 * t + 6 * t * t)  # a hand speeds up, then slows down
+            self._put(x0 + part * (x - x0), y0 + part * (y - y0), desktop)
+            yield GLIDE_STEP_S
+
     def _post_pointer(self, e: OSEvent) -> None:
         if e.x is not None and e.y is not None:
+            if e.kind == "mouse_drag" and self.glide in DRAG_STEPS:
+                self._drag_on(e.x, e.y, DRAG_STEPS[self.glide])
             try:
                 self._move(e.x, e.y)
             except InputError:
@@ -187,18 +227,20 @@ class WaylandBackend:
                     self._pointer.wheel(axis, 1 if lines > 0 else -1)
                     time.sleep(WHEEL_GAP_S)
 
-    def _move(self, x: float, y: float) -> None:
-        screens = hypr.monitors()
-        if not screens:
-            raise InputError("no monitor is on")
-        # Absolute positions are measured on the box around all monitors.
-        left = min(m["x"] for m in screens)
-        top = min(m["y"] for m in screens)
-        width = max(m["x"] + m["logical_width"] for m in screens) - left
-        height = max(m["y"] + m["logical_height"] for m in screens) - top
+    def _drag_on(self, x: float, y: float, steps: int) -> None:
+        (x0, y0), desktop = hypr.cursor(), _desktop()
+        for n in range(1, steps + 1):
+            self._put(x0 + n / steps * (x - x0), y0 + n / steps * (y - y0), desktop)
+            time.sleep(GLIDE_STEP_S)
+
+    def _put(self, x: float, y: float, desktop: tuple[int, int, int, int]) -> None:
+        left, top, width, height = desktop
         self._pointer.move(
             round((x - left) * SUBPIXELS), round((y - top) * SUBPIXELS), width * SUBPIXELS, height * SUBPIXELS
         )
+
+    def _move(self, x: float, y: float) -> None:
+        self._put(x, y, _desktop())
         self._conn.roundtrip()
         at = hypr.cursor()
         if abs(at[0] - x) > REACH_PX or abs(at[1] - y) > REACH_PX:
