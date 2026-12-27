@@ -19,7 +19,8 @@ RATE = 16_000
 TAIL_S = 0.15  # people let go of the key while the last word still sounds
 TOOLS = ("parec", "pactl")
 CLIENT = "freefall"
-CHUNK = RATE // 1000 * 30 * 2  # bytes in 30 ms
+CHUNK_MS = 30
+CHUNK = RATE // 1000 * CHUNK_MS * 2  # bytes
 RETRY_S = 3.0
 # Switches the microphone on, waits until freefall closes the pipe (or dies,
 # which closes it too) and switches it off again.
@@ -138,13 +139,15 @@ def _ours(output: dict) -> bool:
 
 
 async def _parec(source: str) -> asyncio.subprocess.Process:
+    """Sound from now on, a CHUNK at a time. Asking for less (20 ms) brings a
+    chunk not even a millisecond sooner and gives the sound server twice the work."""
     return await asyncio.create_subprocess_exec(
         "parec",
         f"--device={source}",
         "--format=s16le",
         f"--rate={RATE}",
         "--channels=1",
-        "--latency-msec=20",
+        f"--latency-msec={CHUNK_MS}",
         f"--client-name={CLIENT}",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
