@@ -32,7 +32,7 @@ from .session import takes_back
 
 AIM_S = 5.0  # for the closer look at small marks; then they are drawn as they are
 MAX_ROUNDS = 40  # in which something was run, since they last said something
-MAX_PICTURES = 55  # in one request. A conversation can take 100, and there may be 45 in it already (app.py)
+MAX_PICTURES = 55  # in one request. A conversation can take 100, and there may be a few in it already (app.py)
 # How long Claude waits for the next picture when it looks again and again and
 # does nothing. With `look 20` it asks for a time of its own.
 PAUSES_S = (0.0, 0.0, 2.0, 4.0, 8.0, 15.0, 30.0)

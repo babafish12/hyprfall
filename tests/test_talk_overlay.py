@@ -1059,3 +1059,18 @@ def test_a_paragraph_that_is_still_written_is_replaced_by_the_next_one():
         "Ein\n\nDas ist ein Rad.",
         "Ein\n\nDas ist ein Rad.\n\nEs",
     ]
+
+
+def test_half_a_paragraph_does_not_stay_when_the_request_ends():
+    sent = []
+    overlay = o.Overlay(sent.append)
+    overlay.attach()
+    overlay.begin("was ist das", "eDP-1")
+    overlay.say("Das ist", part=True)
+    overlay.finish()
+    assert not overlay.showing and sent[-1]["op"] == "clear"
+    overlay.begin("und das", "eDP-1")
+    overlay.say("Ein Rad.")
+    overlay.say("Es hat", part=True)
+    overlay.finish()
+    assert sent[-1]["card"]["text"] == "Ein Rad."

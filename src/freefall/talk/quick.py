@@ -50,6 +50,8 @@ _OPEN = (
     r"mach(?:e)? (?:die |den |das )?(?P<what>.+?) auf",
     r"(?P<what>.+?) (?:öffnen|starten)",
 )
+# "Wechsle zu YouTube" means the tab that is open already: Claude sees it.
+_NEW = re.compile(r"\A(?:öffnen?|starte?|open|launch|mache?|gehe? auf)\b|\b(?:öffnen|starten)\Z")
 _DOWN, _UP = r"(?:runter|nach unten|herunter|weiter|down)", r"(?:hoch|nach oben|rauf|hinauf|zurück|up)"
 _SCROLL = r"(?:scroll(?:e|en|t)?|blätter(?:e|n)?|geh(?:e)?)"
 _LITTLE = r"(?: (?:ein|a) (?:bisschen|wenig|stück|bit|little))?"
@@ -129,7 +131,7 @@ def quick(said: str) -> Quick | None:
     if line := _desk_line(text):
         return Quick(desk=line)
     for pattern in _OPEN:
-        if (match := pattern.match(text)) and (name := _openable(match["what"].strip())):
+        if (match := pattern.match(text)) and (name := _openable(match["what"].strip(), _NEW.search(text) is not None)):
             return Quick(Step(f'open "{name}"', name))
     return None
 
@@ -158,7 +160,7 @@ def _front_class() -> str:
         return ""
 
 
-def _openable(name: str) -> str | None:
+def _openable(name: str, new: bool = True) -> str | None:
     """An app by its own name, one of their folders or an address. "Die
     Rechnung von gestern" is none of these."""
     if _WEB.match(name) or LINK.match(name):
@@ -167,7 +169,7 @@ def _openable(name: str) -> str | None:
         return None  # Claude sees which one is there already
     if folder_of(name):
         return name
-    if name in SITES and not find_app(name, installed_apps()):
+    if new and name in SITES and not find_app(name, installed_apps()):
         return SITES[name]
     apps = installed_apps()
     app = find_app(name, {k: a for k, a in apps.items() if name in a.names or name == a.name.lower()})

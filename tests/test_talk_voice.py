@@ -1064,3 +1064,4 @@ def test_a_well_known_page_opens_at_once_unless_there_is_an_app_of_that_name(des
         q.quick("Öffne YouTube").what == 'open "youtube.com"' and q.quick("geh auf GitHub").what == 'open "github.com"'
     )
     assert q.quick("öffne das YouTube Video") is None and q.quick("suche auf YouTube nach Katzen") is None
+    assert all(q.quick(said) is None for said in ("wechsle zu YouTube", "zeig mir GitHub", "switch to YouTube"))

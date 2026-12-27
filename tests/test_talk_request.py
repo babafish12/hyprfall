@@ -1465,3 +1465,17 @@ def test_an_answer_can_be_read_while_it_is_written(monkeypatch):
     run_.desktop.void = run_._again = True
     run_._part('show "Das ist nichts mehr')
     assert len(parts) == 2
+
+
+def test_its_own_growing_card_is_not_news_on_the_screen(monkeypatch):
+    monkeypatch.setattr(r, "PART_S", 0.0)
+
+    async def main():
+        run_ = r.Run("was ist das", Claude(), Desk())
+        run_.desktop.draw = lambda line, part=False: None
+        run_._watching = asyncio.create_task(asyncio.sleep(9))
+        run_._part('show "Das ist ei')
+        await asyncio.wait([run_._watching], timeout=1)
+        assert run_._watching.cancelled()
+
+    asyncio.run(main())
