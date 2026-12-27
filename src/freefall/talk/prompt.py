@@ -64,6 +64,7 @@ class Past:
     outcome: str
     steps: list[str] = field(default_factory=list)
     at: float = 0.0
+    quick: bool = False  # freefall did it at once, without Claude
 
 
 def system(own: str = "", desk: str = "", desktop: str = "") -> str:

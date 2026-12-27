@@ -67,13 +67,17 @@ BEGINS_S = 1.5  # until it is clear whether somebody who begins to speak wants s
 CROWDED_S = 90.0  # two things in that time that were not for freefall: people talk to each other
 HEARD_S = 2.5  # how long they see that their words were taken in
 HISTORY = 50
-PAST = 3
+PAST = 5
 AHEAD_S = 1.0  # how old a picture taken in advance may be
 MAX_APPS = 150
-MAX_PICTURES = 45  # then a conversation starts anew, with a short memory of the last one
+# So many, and the next request begins a new conversation, with a short memory
+# of the last one: Claude reads all of it again before every answer. After 30
+# pictures its first line comes a second later than after 3.
+MAX_PICTURES = 5
 STALE_S = 7200.0  # an idle Claude Code that old is replaced: it may be a version behind
 ALIVE_EVERY_S = 1.0  # how often it is checked that the microphone still delivers
 BOX_GOES_S = 0.5  # how long the box for writing may take to give the keyboard back
+TAKEN_BACK = "Forget their last words, they took them back. Nothing of it was run."
 STOPPED = "the user said stop"
 OVER = "the request is over"
 ENDED = "it has come to its own end"
@@ -556,6 +560,8 @@ class Talk:
                 return Result(said, last["text"], last["ok"])
             return await self._do(Job(said))
         finally:
+            self._ending = True
+            self._end("tidy")
             if self._conversation is not None:
                 await self._conversation.close()
 
@@ -648,6 +654,13 @@ class Talk:
             self._go("tidy", self._tidy)
         else:
             self._conversation.pictures = MAX_PICTURES + 1
+
+    def _ready_again(self) -> None:
+        """The next request finds a Claude Code that is up already."""
+        if self._ending or self._job is not None or not self._claude:
+            return
+        if (c := self._conversation) is not None and self._is_over(c):
+            self._go("tidy", self._tidy)
 
     def _is_over(self, c: claude.Conversation) -> bool:
         idle = time.monotonic() - c.used_at
@@ -1217,6 +1230,7 @@ class Talk:
                 self._job = None
             self.overlay.finish()
             self.control.changed()
+        self._ready_again()
         self.overlay.unhide()
         if result.reason == OVER or result.ignored:
             if not self._hearing:  # else they are saying the next thing already
@@ -1225,9 +1239,14 @@ class Talk:
             return
         # Never the words themselves: this ends up in the system's journal.
         waited = {k: max(0.0, v - job.certain_at) for k, v in result.timings.items()}
-        log(f"{len(result.said.split())} words, {_times(waited) or result.reason or 'failed'}")
+        looks = job.run.looks if job.run is not None else 0
+        seen = self._conversation.pictures if self._conversation is not None else 0
+        log(
+            f"{len(result.said.split())} words, {_times(waited) or result.reason or 'failed'}"
+            f" ({looks} answers, {seen} pictures so far)"
+        )
         steps = job.run.desktop.done if job.run is not None else []
-        self._remember(result, steps, waited)
+        self._remember(result, steps, waited, job.run.drew if job.run is not None else ())
         self._go_on_after(job)
         if not self.overlay.used and self._job is None:
             self._sweep(job.unread)
@@ -1261,9 +1280,15 @@ class Talk:
                 job.add(words, unsure)
             self._begin(job, None)
 
-    def _remember(self, result: Result, steps: list[str], waited: dict[str, float]) -> None:
+    def _remember(
+        self, result: Result, steps: list[str], waited: dict[str, float], drew: list[str] = (), quick: bool = False
+    ) -> None:
         now, outcome = time.monotonic(), result.text or result.reason
-        self.past = [*self.past, prompt.Past(result.said, outcome, steps, now)][-PAST:]
+        if drew and result.shown:
+            outcome = "It was shown to them on the screen."  # they may want the next step
+        self.past.append(prompt.Past(result.said, outcome, [*steps, *drew], now, quick))
+        kept = [p for p in self.past if not p.quick][-PAST:]  # "louder", five times, pushes nothing out
+        self.past = [p for p in self.past if p in kept or p is self.past[-1]]
         entry = {"at": time.time(), "said": result.said, "text": result.text, "ok": result.ok, "steps": steps[-30:]}
         self.history.appendleft({**entry, "seconds": round(waited.get("done", 0.0), 1)})
         self.control.changed()
@@ -1367,7 +1392,7 @@ class Talk:
             self._notes.append(f"They said {said!r} since, and freefall did it at once: {found.what}")
         waited = {"done": time.monotonic() - t0}
         log(f"{len(said.split())} words, at once, {_times(waited)}")
-        self._remember(result, [found.what], waited)
+        self._remember(result, [found.what], waited, quick=True)
         self._sweep(unread)  # first: what went wrong is shown there too
         self.overlay.unhide()
         if not result.ok:
@@ -1436,7 +1461,7 @@ class Talk:
             traceback.print_exc()
             return Result(job.said, self.words("failed", why=type(exc).__name__), False)
         if result.reason == OVER:
-            self._notes.append("Forget their last words, they took them back. Nothing of it was run.")
+            self._notes.append(TAKEN_BACK)
         elif result.reason:
             reasons = {TOOK_OVER: self.words("took_over")}
             reasons[TIMED_OUT] = self.words("timeout", seconds=round(self.cfg.talk_max_seconds))
@@ -1467,10 +1492,11 @@ class Talk:
             c = await self._fresh_conversation()
         notes, self._notes = self._notes, []
         if c.messages == 0:
+            notes = [n for n in notes if n != TAKEN_BACK]  # this one has never heard those words
             if not self._apps:
                 self._apps = await asyncio.to_thread(_app_names)
             recent = time.monotonic() - self.cfg.talk_memory_minutes * 60
-            opening = prompt.opening(self._apps, [p for p in self.past if p.at >= recent])
+            opening = prompt.opening(self._apps, [p for p in self.past if p.at >= recent and not p.quick])
             notes = [opening, *notes] if opening else notes
         await c.start()
         return c, notes

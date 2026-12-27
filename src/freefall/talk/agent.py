@@ -86,6 +86,7 @@ class Conversation:
         self._answering = False
         self._begun = False  # Claude Code has taken up the last message
         self._nudged = False
+        self._starting = asyncio.Lock()
         self._interrupts = 0
         self.closed = False
         self.started_at = self.used_at = time.monotonic()
@@ -96,6 +97,10 @@ class Conversation:
         return self._process is not None and self._process.returncode is None and not self.closed
 
     async def start(self) -> None:
+        async with self._starting:  # it may be made ready while the next request comes in
+            await self._start()
+
+    async def _start(self) -> None:
         if self._process is not None:
             return
         try:

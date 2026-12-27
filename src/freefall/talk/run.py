@@ -114,6 +114,8 @@ class Run:
         self._opening = True  # Claude has been told the request and nothing else yet
         self._taken = False  # and has taken it for one
         self.over = False
+        self.drew: list[str] = []  # the marks, for the next conversation's history
+        self.looks = 0  # how many answers of Claude it took
         self.answer: list[str] = []  # what it has put on the screen for them to read
         self._drawn = False  # there is something of it on the screen
         self._ended: str | None = None
@@ -269,6 +271,7 @@ class Run:
         if self._rounds >= MAX_ROUNDS or self._pictures + len(message.pictures) > MAX_PICTURES:
             raise AgentError(f"gave up after {self._rounds} rounds and {self._pictures} pictures", "too_long")
         self._pictures += len(message.pictures)
+        self.looks += 1
         self.desktop.void = self._late = False
         self._ended, answer = None, Answer()
         watching = asyncio.create_task(self._watch()) if message.watch else None
@@ -429,6 +432,7 @@ class Run:
             answer.aims.clear()
         else:
             self.answer += [line.text] if isinstance(line, Show) else []
+            self.drew += [_drew(line)] if isinstance(line, Mark) else []
             self._drawn, self._finished = True, ""
             self.timings.setdefault("first text", time.monotonic())
         self.desktop.draw(line)
@@ -455,6 +459,7 @@ class Run:
             return
         for mark in placed.values():
             self.desktop.draw(mark)
+            self.drew.append(_drew(mark))
         answer.did += answer.aims
         answer.aims, self._drawn = {}, True
         self.timings.setdefault("first text", time.monotonic())
@@ -529,6 +534,10 @@ class Run:
         self.timings["done"] = time.monotonic()
         shown = self._drawn and not text
         return Result(self.said, text or "\n\n".join(self.answer), True, shown=shown, timings=self.timings)
+
+
+def _drew(mark: Mark) -> str:
+    return f"drew {mark.kind} {mark.text!r}"
 
 
 def _listed(lines: Iterable[str]) -> str:

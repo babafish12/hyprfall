@@ -2372,6 +2372,42 @@ def test_a_voice_while_speech_to_text_loads_is_no_problem(service):
     asyncio.run(go())
 
 
+def test_a_conversation_with_many_pictures_is_replaced_before_the_next_request(service):
+    s = service(['done "Zehn."'], ['done "ok"'])
+
+    async def go():
+        await s.write("was kostet das")
+        first = s.talk._conversation
+        first.pictures = app.MAX_PICTURES + 1
+        s.talk._claude = "claude"
+        s.talk._ready_again()
+        await until(lambda: s.talk._conversation is not first)
+        ready = s.talk._conversation
+        await s.write("und im Jahr")
+        assert s.talk._conversation is ready and "was kostet das" in s.sent[-1]  # it knows what came before
+        s.talk._end("tidy")
+
+    asyncio.run(go())
+
+
+def test_a_new_conversation_knows_what_was_shown_and_nothing_it_has_not_heard(service):
+    s = service(["circle 10 10 200 200 | Bluetooth", 'done ""'], ['done "ok"'])
+    s.talk._claude = "claude"
+
+    async def go():
+        Watcher(s.talk)
+        await s.write("zeig mir wie ich Bluetooth einschalte")
+        for _ in range(7):
+            await s.talk._quickly("lauter", app.Quick(program=("true",)))
+        s.talk._notes.append(app.TAKEN_BACK)
+        s.talk._conversation.pictures = app.MAX_PICTURES + 1
+        await s.write("fertig")
+
+    asyncio.run(go())
+    assert "drew circle 'Bluetooth'" in s.sent[1] and "shown to them" in s.sent[1]
+    assert app.TAKEN_BACK not in s.sent[1] and s.sent[1].count("lauter") == 7
+
+
 def test_the_sound_goes_off_at_once_only_if_it_was_surely_meant():
     off = app.Quick(program=("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"))
     assert app._elsewhere("mach den Ton aus", off) and not app._elsewhere("Ton aus", off)
