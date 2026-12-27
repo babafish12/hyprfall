@@ -247,7 +247,7 @@ class Monitor:
 
 class Service:
     def __init__(self, folder: Path, *answers, **settings):
-        cfg = Config(data_dir=str(folder / "data"), stt_language="de", talk_always_listen=True)
+        cfg = Config(data_dir=str(folder / "data"), stt_language="de", talk_always_listen=True, talk_messages="all")
         for key, value in settings.items():
             setattr(cfg, key, value)
         self.claudes, self.answers, self.did = [], list(answers), []

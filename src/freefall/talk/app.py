@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import math
 import re
 import signal
 import sys
@@ -223,6 +224,7 @@ class Talk:
         self.screen = screen or ui.Screen()
         self.control = Control(self)
         self.overlay = Overlay(self.control.to_overlay)
+        self.overlay.style = settings.style(cfg)
         self.overlay.on_dismissed = lambda: None
         self.overlay.on_typing = self._typing
         self.knowledge = Knowledge()
@@ -385,8 +387,6 @@ class Talk:
                 await until_hyprland_ends()
             finally:
                 self._ending = True
-                if self._demo is not None:
-                    self._demo.cancel()
                 for name in list(self._tasks):
                     self._end(name)
                 await self.stop(OVER)
@@ -800,8 +800,6 @@ class Talk:
         return quick(words) if self.cfg.talk_quick else None
 
     async def _stop_said(self) -> None:
-        if self._demo is not None:
-            self._demo.cancel()
         self.overlay.clear()
         await self.stop(STOPPED)
         self._tell(self.words("stopped"), ui.GREY, 3)
@@ -817,7 +815,9 @@ class Talk:
         self.control.changed()
 
     async def stop(self, reason: str) -> bool:
-        """End the running request. Whether there was one."""
+        """End the running request, or the demo. Whether there was a request."""
+        if self._demo is not None:
+            self._demo.cancel()
         job = self._job
         if job is None or job.task is None or job.task.done():
             return False
@@ -1074,6 +1074,15 @@ class Talk:
                 asking.cancel()
             await _over(asking)
 
+    async def review(self, text: str, seconds: float) -> bool:
+        """Count down before something is sent or deleted. Cancelled when they
+        stop it."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            self._tell(f"{text}  ·  {math.ceil(left)}", ui.GREY, left + 0.3)
+            await asyncio.sleep(left % 1 or 1)
+        return True
+
     def answer(self, yes: bool) -> None:
         """The user's answer to the open question, from the window or by voice."""
         if self._question is not None and not self._question.done():
@@ -1144,7 +1153,7 @@ class Talk:
         if action not in ("install", "remove", "status"):
             raise ValueError(action)
         if action != "status":
-            await asyncio.to_thread(bar.install if action == "install" else bar.remove)
+            await asyncio.to_thread(bar.install if action == "install" else bar.remove, self.words.language)
         return {"available": bar.available(), "installed": bar.installed()}
 
     def state(self) -> dict:
@@ -1255,7 +1264,7 @@ class Talk:
         elif key in ("talk_model", "talk_effort", "talk_instructions", "talk_desk_knowledge"):
             self._renew()
         elif key in ("talk_text_color", "talk_text_background"):
-            self.overlay.style = (cfg.talk_text_color, cfg.talk_text_background)
+            self.overlay.style = settings.style(cfg)
         elif key == "exclude_bundle_ids":
             self._capture = None
             self._set_up()
@@ -1283,6 +1292,9 @@ class _Hands:
                 working=lambda: talk._works(job),
                 hide=talk.overlay.hide,
                 draw=lambda kind, at, text: talk._draws(job, kind, at, text),
+                review_s=cfg.talk_review_s,
+                review=talk.review,
+                announce=talk.words.review,
                 desk=lambda what: desk.run(what, said=job.said, unsure=job.unsure),
                 trace=talk._trace,
                 max_edge=max(self._view.image.size),
