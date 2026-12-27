@@ -480,7 +480,7 @@ def test_a_question_is_answered_without_a_step(answer, text):
 
 def test_an_answer_is_written_on_the_screen():
     result, claude, desk = go([['show "Zehn Franken."', 'show "Im Monat."', "circle 1 2 3 4 | hier", 'done ""']])
-    assert [getattr(d, "text") for d in desk.drawn] == ["Zehn Franken.", "Im Monat.", "hier"]
+    assert [d.text for d in desk.drawn] == ["Zehn Franken.", "Im Monat.", "hier"]
     assert result.ok and result.shown and result.text == "Zehn Franken.\n\nIm Monat." and len(claude.sent) == 1
 
 

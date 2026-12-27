@@ -89,7 +89,7 @@ def read(raw: str) -> Step | Show | Mark | Look | Done | Ignore | Prose | None:
 
 def _mark(kind: str, rest: str) -> Mark | None:
     where, text = _parted(rest)
-    if (quoted := _QUOTED.search(where)) and not text:  # note 40 60 "like this"
+    if not text and _QUOTED.search(where):  # note 40 60 "like this"
         where, text = where[: where.index('"')], _said(where[where.index('"') :])
     numbers = re.findall(r"-?\d+(?:\.\d+)?", where)
     if len(numbers) != MARKS[kind] or re.search(r"[A-Za-z]", where):

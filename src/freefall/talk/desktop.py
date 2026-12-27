@@ -221,7 +221,9 @@ class Desktop:
         clear: Callable[[], None] = lambda: None,  # take freefall's own note off the screen
         working: Callable[[], None] = lambda: None,  # it may be up again: nothing is looked at now
         hide: Callable[[], Awaitable[None]] | None = None,  # freefall's text and drawings, before a picture or a click
-        draw: Callable[[str, tuple[float, ...], str], None] = lambda kind, at, text: None,  # in the monitor's own pixels
+        draw: Callable[[str, tuple[float, ...], str], None] = lambda kind, at, text: (
+            None
+        ),  # in the monitor's own pixels
         desk: Callable[[str], Awaitable] | None = None,  # tell the window manager; .problem, .what
         trace: Callable[[str], None] = lambda line: None,  # what runs, for whoever is watching
         max_edge: int = 1280,
