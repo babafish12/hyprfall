@@ -184,6 +184,32 @@ def without_popup(pressed: View | None, released: View | None) -> View | None:
     return replace(released, layers=pressed.layers)
 
 
+SMALL_MARK = 90  # picture pixels: around less than that Claude can be a row or a column off
+
+
+@dataclass(frozen=True)
+class Closer:
+    """An enlarged part of the picture."""
+
+    jpeg: bytes
+    width: int
+    height: int
+    x: int
+    y: int
+    zoom: float
+
+    def moved(self, mark: Mark, at: tuple[float, ...]) -> Mark:
+        """`mark` around (or, for an arrow, to) the box `at` in this part."""
+        x, y, w, h = (v / self.zoom for v in at)
+        x, y = x + self.x, y + self.y
+        if mark.kind == "arrow":
+            dx, dy = x + w / 2 - mark.at[2], y + h / 2 - mark.at[3]
+            return replace(mark, at=(mark.at[0] + dx, mark.at[1] + dy, mark.at[2] + dx, mark.at[3] + dy))
+        return replace(mark, at=(x - MARK_ROOM, y - MARK_ROOM, w + 2 * MARK_ROOM, h + 2 * MARK_ROOM))
+
+
+MARK_ROOM = 3  # picture pixels between the target and the line around it
+
 Confirm = Callable[[Command, Verdict, str], Awaitable[bool]]
 Review = Callable[[str, float], Awaitable[bool]]
 HELD_BACK = "the person has stopped it. Do not try another way; say so in done"
@@ -635,6 +661,26 @@ class Desktop:
             return
         if window is not None and (found := self._where(window)) is not None and found[0] != self.display:
             (self.display, self.max_edge), self._elsewhere = found, True
+
+    def closer(self, mark: Mark, wide: float = 1.0) -> Closer | None:
+        """The part of the picture around a mark, enlarged, to check its place.
+        None for one that needs no check: it is large, or only words."""
+        w, h = self._image.size
+        if mark.kind == "note" or self._elsewhere:
+            return None
+        if mark.kind == "arrow":
+            (x, y), mw, mh = mark.at[2:], 0.0, 0.0
+        else:
+            left, top, mw, mh = mark.at
+            x, y = left + mw / 2, top + mh / 2
+            if min(mw, mh) > SMALL_MARK:
+                return None
+        pw, ph = min(w, max(270, 2 * mw) * wide), min(h, max(180, 3 * mh) * wide)
+        x0, y0 = min(max(0, x - pw / 2), w - pw), min(max(0, y - ph / 2), h - ph)
+        part = self._image.crop((round(x0), round(y0), round(x0 + pw), round(y0 + ph)))
+        zoom = min(3.0, 1100 / part.width)
+        part = part.resize((round(part.width * zoom), round(part.height * zoom)), Image.Resampling.LANCZOS)
+        return Closer(encode_jpeg(part, 85), part.width, part.height, round(x0), round(y0), zoom)
 
     def draw(self, line: Show | Mark) -> None:
         """Put an answer or a mark on the screen. Claude gives it in pixels

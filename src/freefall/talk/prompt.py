@@ -91,6 +91,21 @@ def request(said: str, *, seen: str, notes: list[str] = (), unsure: bool = False
     return "\n".join([*parts, AT_ONCE])
 
 
+def aim(marks: list[tuple[str, str, int, int]]) -> str:
+    """Where the small marks have to go, seen from close up. `marks`: kind,
+    words, and the size of the enlarged part around each."""
+    parts = [
+        f"Picture {n}, {w}x{h}: around your {kind}{f' for {text!r}' if text else ''}."
+        for n, (kind, text, w, h) in enumerate(marks, 1)
+    ]
+    parts.append(
+        "These are enlarged parts of the screen. Read what is in them and find each exact target again. Answer with "
+        "one line per picture, in this order, and nothing else: box X Y W H in pixels of that picture, tightly around "
+        "the target itself, or none if it is not in it."
+    )
+    return "\n".join([*parts, AT_ONCE])
+
+
 def report(what: list[str], *, seen: str, said: list[tuple[str, bool]] = ()) -> str:
     """After a `look`, or when something came in between. `said`: their words
     since, and whether those may be for somebody else."""

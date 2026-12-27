@@ -21,6 +21,7 @@ if sys.platform.startswith("linux"):
     from freefall.talk import agent, consent, prompt
     from freefall.talk import run as r
     from freefall.talk.desktop import Seen
+    from freefall.talk.desktop import Closer
     from freefall.talk.lines import Done, Ignore, Look, Mark, Prose, Show, Step, read
     from freefall.types import Frame
 
@@ -346,6 +347,10 @@ class Desk:
     def draw(self, line):
         self.drawn.append(line)
 
+    def closer(self, mark, wide=1.0):
+        """Only marks named "klein…" are small. The part begins at 10, 10 and is twice as large."""
+        return Closer(b"part", 200, 100, 10, 10, 2.0) if mark.text.startswith("klein") else None
+
     async def look(self):
         self.looks, self.last = self.looks + 1, ""
         return Seen(self.frame, [], self.changed)
@@ -482,6 +487,22 @@ def test_an_answer_is_written_on_the_screen():
     result, claude, desk = go([['show "Zehn Franken."', 'show "Im Monat."', "circle 1 2 3 4 | hier", 'done ""']])
     assert [d.text for d in desk.drawn] == ["Zehn Franken.", "Im Monat.", "hier"]
     assert result.ok and result.shown and result.text == "Zehn Franken.\n\nIm Monat." and len(claude.sent) == 1
+
+
+def test_a_small_mark_is_drawn_where_the_closer_look_finds_it():
+    marks = ["circle 1 2 3 4 | klein", "arrow 0 0 9 9 | klein 2", "box 5 5 50 40 | gross", 'done ""']
+    result, claude, desk = go([marks, ["box 20 40 10 6", "box 100 20 20 20"]])
+    big, circle, arrow = desk.drawn
+    assert big.text == "gross" and result.ok
+    assert circle.kind == "circle" and circle.at == (17, 27, 11, 9)  # 10 + 20 / 2, with room for the line
+    assert arrow.at == (56, 16, 65, 25)  # to the middle of the box, as long as it was
+    text, pictures = claude.sent[1]
+    assert pictures == 2 and "Picture 1, 200x100: around your circle for 'klein'" in text
+
+
+def test_a_mark_that_is_not_found_from_close_up_is_looked_for_around_it_and_then_left():
+    result, claude, desk = go([["circle 1 2 3 4 | klein", 'done ""'], ["none"], ["none"]])
+    assert len(claude.sent) == 3 and [d.at for d in desk.drawn] == [(1, 2, 3, 4)] and result.ok
 
 
 def test_an_answer_waits_until_the_question_is_complete():

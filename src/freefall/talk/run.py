@@ -22,6 +22,7 @@ from .agent import AgentError, Conversation
 from .desktop import Desktop, Seen, describe_front
 from .lines import Done, Ignore, Look, Mark, Prose, Show, read
 
+AIM_S = 5.0  # for the closer look at small marks; then they are drawn as they are
 MAX_ROUNDS = 40
 TIMED_OUT = "the time limit was reached"
 CHECKED_AFTER = {"open", "press", "click", "double"}  # steps that show when they worked
@@ -61,6 +62,7 @@ class Run:
         self.over = False
         self.answer: list[str] = []  # what it has put on the screen for them to read
         self._drawn = False
+        self._aims: list[Mark] = []  # small marks whose place is checked before they are drawn
         self.timings: dict[str, float] = {}  # name -> time.monotonic() when it was reached
         desktop.words = [*self._earlier, said]
 
@@ -116,6 +118,9 @@ class Run:
         pictures, checked, unseen, watch = [frame.jpeg], False, 0, False
         for _ in range(MAX_ROUNDS):
             end, ran, problem, prose = await self._answer(text, pictures, watch)
+            if self._aims and not self._again and not self.desktop.killswitch.stopped:
+                await self._aim()
+            self._aims = []
             if self.desktop.killswitch.stopped:
                 return self._stopped()
             if self._again:
@@ -201,8 +206,52 @@ class Run:
         if isinstance(line, Show):
             self.answer.append(line.text)
         self._drawn = True
+        if isinstance(line, Mark) and self.desktop.closer(line) is not None:
+            self._aims.append(line)
+            return
         self.desktop.draw(line)
         self.timings.setdefault("first text", time.monotonic())
+
+    async def _aim(self) -> None:
+        """Claude reads small print well, but can point a row or a column
+        beside it. So it looks at the enlarged part around every small mark
+        before that is drawn. What it cannot find there stays where it was."""
+        left, placed = list(enumerate(self._aims)), dict(enumerate(self._aims))
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(AIM_S):
+                for wide in (1.0, 2.5):
+                    if left := await self._closer(left, placed, wide):
+                        continue
+                    break
+        if self._again or self.desktop.killswitch.stopped:
+            return
+        for mark in placed.values():
+            self.desktop.draw(mark)
+        self.timings.setdefault("first text", time.monotonic())
+
+    async def _closer(self, marks: list[tuple[int, Mark]], placed: dict[int, Mark], wide: float) -> list:
+        """One such look. The marks whose target was not to be seen."""
+        parts = [self.desktop.closer(mark, wide) for _, mark in marks]
+        found = []
+        text = prompt.aim([(m.kind, m.text, p.width, p.height) for (_, m), p in zip(marks, parts, strict=True)])
+        async with contextlib.aclosing(self.conversation.ask(text, [p.jpeg for p in parts])) as lines:
+            async for raw in lines:
+                if self._again or self.desktop.killswitch.stopped:
+                    break
+                line = read(raw)
+                if isinstance(line, Mark) and line.kind in ("box", "circle"):
+                    found.append(line.at)
+                elif line is not None:
+                    found.append(None)
+                if len(found) == len(marks):
+                    break
+        missing = []
+        for n, (number, mark) in enumerate(marks):
+            if n < len(found) and found[n] is not None:
+                placed[number] = parts[n].moved(mark, found[n])
+            else:
+                missing.append((number, mark))
+        return missing
 
     async def _watch(self) -> None:
         with contextlib.suppress(OSError, RuntimeError):  # no picture: then it is not known
