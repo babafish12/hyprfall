@@ -47,6 +47,7 @@ _KIND_WORDS = {
 }
 _KIND_SAID = {word: kind for kind, words in _KIND_WORDS.items() for word in words.split()}
 _SOUNDS_LIKE = 0.8
+_SURELY = 0.91  # to close it: "Feierfox" is Firefox, "Stream" (0.89) is not Steam
 _CONTENT = set("musik music mail mails email emails dateien files".split())  # said of what is in the window, too
 # Programs that run others, and what many window classes end with: no names of an app.
 _NO_NAMES = set(
@@ -54,7 +55,7 @@ _NO_NAMES = set(
 )
 _UNSEEN = re.compile(
     r"(?i)private brows|\bprivate?[rs]? (?:fenster|surfen|browsen|modus|window|mode)|\(private?\)|"
-    r"inkognito|incognito|inprivate"
+    r"inkognito|incognito|inprivate|navigation privée|navigazione anonima|navegación privada|private with tor|tor browser"
 )
 
 _hidden: tuple[str, ...] = ()
@@ -171,14 +172,14 @@ class Desktop:
 
     # --- which one
 
-    def matching(self, name: str) -> list[OpenApp]:
+    def matching(self, name: str, surely: bool = False) -> list[OpenApp]:
         """The apps `name` can mean: those called so, else those of that kind,
         else those that have it in their name, else the one that sounds most
-        like it."""
+        like it. `surely`: nothing that only resembles it."""
         said = bare(name)
         levels: dict[float, dict[str, OpenApp]] = {}
         for w in self.windows if said else ():
-            if (level := self._level(said, w)) is not None:
+            if (level := self._level(said, w, surely)) is not None:
                 label = self.name(w)
                 levels.setdefault(level, {}).setdefault(label, OpenApp(label)).windows.append(w)
         if not levels:
@@ -187,7 +188,7 @@ class Desktop:
             raise NotDone(f"nothing open is called {name!r}.{hint}{self._open()}")
         return list(levels[min(levels)].values())
 
-    def _level(self, said: str, window: dict) -> float | None:
+    def _level(self, said: str, window: dict, surely: bool = False) -> float | None:
         names = own_names(window)
         if APP_ID.lower() in names:  # freefall's own settings: only by that name
             return 0 if "freefall" in said.split() else None
@@ -203,10 +204,13 @@ class Desktop:
         if said in names:
             return 1
         spoken = [n for n in names if len(n) > 2 and "." not in n]
-        if any(_within(said, n) or _within(n, said) for n in spoken):
+        if any(_within(said, n) for n in spoken):
             return 2
+        for n in (n for n in spoken if _within(n, said)):  # "code review" is not Code, "firefox browser" is Firefox
+            if not surely or kind_said(re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", " ", said)):
+                return 2
         close = max((alike(said, n) for n in spoken), default=0.0)
-        return 4 - close if close >= _SOUNDS_LIKE and len(said) > 3 else None
+        return 4 - close if close >= (_SURELY if surely else _SOUNDS_LIKE) and len(said) > 3 else None
 
     def pick(self, name: str) -> dict:
         """One window for something that can be undone: of several the one in
@@ -225,7 +229,7 @@ class Desktop:
         nothing else can be meant."""
         said = bare(name)
         levels = [level for w in self.windows if said and (level := self._level(said, w)) is not None]
-        return bool(levels) and (min(levels) == 0 or min(levels) == 1 and said not in _CONTENT)
+        return bool(levels) and min(levels) <= 1 and said not in _CONTENT
 
     def titled(self, words: str) -> dict:
         """The one window of the app that is called so, else the one with
@@ -253,7 +257,7 @@ class Desktop:
     def to_close(self, name: str) -> tuple[OpenApp, list[dict]]:
         """The one app they mean, and which windows of it: all, but of a
         terminal only one. Each of those has something else in it."""
-        apps = self.matching(name)
+        apps = self.matching(name, surely=True)
         if len(apps) > 1:
             seen = [a for a in apps if any(map(self.on_screen, a.windows))]
             likely = [a for a in apps if self.front in a.windows] or seen

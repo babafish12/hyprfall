@@ -26,7 +26,7 @@ _SAID = {
     r"replace\w*|overwrite\w*",
     "pay": r"kauf\w*|bestell\w*|bezahl\w*|zahl\w*|überweis\w*|buch\w*|pay\w*|buy\w*|order\w*|purchas\w*|book\w*|"
     r"checkout|abonnier\w*|subscrib\w*|spend\w*|donat\w*",
-    "close": r"schlie(?:ss|ß)\w*|geschlossen|zu|zumach\w*|beend\w*|close\w*|quit\w*|exit\w*|weg",
+    "close": r"schlie(?:ss|ß)\w*|geschlossen|(?:mach|klapp)\w*(?: \w+){1,5} zu|zumach\w*|beend\w*|close\w*|quit\w*|exit\w*|weg",
     "discard": r"verw[ei]rf\w*|verworfen|discard\w*|ohne|nicht|without|not|dont",
     "terminal": r"terminal\w*|konsole\w*|shell|befehl\w*|kommando\w*|command\w*|führ\w*|run|execut\w*|install\w*|"
     r"updat\w*|upgrad\w*|aktualisier\w*|start\w*|script\w*|skript\w*|tipp\w*|type|commit\w*|push\w*",
@@ -67,7 +67,9 @@ _REASONS = (
 )
 
 
-_SHELL_DELETES = re.compile(r"\b(?:rm|rmdir|unlink|shred)\s")
+_SHELL_DELETES = re.compile(
+    r"\b(?:rm|rmdir|unlink|shred|truncate|gio\s+trash|git\s+(?:clean|push))\s|\bfind\b[^;|]*\s-delete\b"
+)
 
 
 def is_final(kind: str, typed: str | None = None) -> bool:

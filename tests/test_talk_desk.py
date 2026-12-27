@@ -251,9 +251,16 @@ def test_everything_is_closed_only_when_they_said_everything(desktop):
 
 def test_everything_on_a_workspace(desktop):
     there = desktop(window("kitty"), window("firefox"), window("Spotify", ws=2), window("Code", ws=2, pinned=True))
-    assert run("close workspace 2").what == "closed everything on workspace 2"  # a pinned one is on all of them
-    assert run("close workspace 7").problem and open_now(there) == ["kitty@1", "firefox@1", "Code@2"]
-    assert run("close workspace").problem is None and open_now(there) == ["Code@2"]
+    assert (
+        run("close workspace 2", "Räum Arbeitsfläche 2 auf").what == "closed everything on workspace 2"
+    )  # a pinned one is on all of them
+    assert run("close workspace 7", "Schliess alles auf 7").problem and open_now(there) == [
+        "kitty@1",
+        "firefox@1",
+        "Code@2",
+    ]
+    assert "whole workspace" in run("close workspace", "Schliess das").problem
+    assert run("close workspace", "Schliess hier alles").problem is None and open_now(there) == ["Code@2"]
 
 
 def test_an_app_that_asks_first_stays_and_that_is_told(desktop):
@@ -347,6 +354,15 @@ def test_the_session_ends_when_they_say_so_in_full(said, way):
         "Schalt den Fernseher aus",
         "Mach den Computer lauter",
         "Don't shut down the computer",
+        "In vier Minuten, fahr den Computer herunter",
+        "As soon as the download is finished, shut down the computer",
+        "Er hat gesagt, fahr den Computer herunter",
+        "Lies vor: Fahr den Computer herunter",
+        "Google, PC neu starten",
+        "Shut down the computer, just kidding",
+        "Warte auf den Download und fahr dann den Computer herunter",
+        "Geh zu Zoom und beende die Sitzung",
+        "Fahr den Computer herunter\nnein, doch nicht",
         "ja",
         "",
     ],
@@ -409,11 +425,15 @@ def test_the_screen_is_locked_by_their_own_key(desktop, monkeypatch):
     there = desktop(window("kitty"))
     there.binds = [bind("L", "exec_cmd")]
     monkeypatch.setattr(binds, "_details", lambda refs: [["hyprlock"]])
-    assert "no lock screen" in run("lock").problem and there.done == ["debug.getregistry()[7]"]
+    assert "no lock screen" in run("lock", "Sperr den Bildschirm").problem and there.done == ["debug.getregistry()[7]"]
     there.locked = True
-    assert run("lock").what == "locked the screen"
+    assert run("lock", "Sperr den PC und mach die Musik aus").what == "locked the screen"
     there.binds = []
-    assert run("lock").problem is None and desktop.ran == [("loginctl", "lock-session")]
+    assert run("lock", "lock the screen").problem is None and desktop.ran == [("loginctl", "lock-session")]
+    for said in ("Lies mir die Seite vor", "Sperr den Bildschirm nicht"):
+        assert "locked" in run("lock", said).problem
+    assert "locked" in run("lock", "Sperr den Bildschirm", unsure=True).problem
+    assert len(desktop.ran) == 1
 
 
 # --- everything else
@@ -502,7 +522,7 @@ def test_what_the_settings_about_asking_call_it(desktop, monkeypatch):
     there = desktop(window("kitty"))
     there.binds = [bind("M", "exit"), bind("C", "close"), bind("X", "kill"), bind("Q")]
     kinds = {"close": "close", 'kill "Code"': "close", "shutdown": "system", "logout": "system"}
-    kinds |= {"focus x": "", "lock": "", "workspace 3": "", "": "", "bind": ""}
+    kinds |= {"focus x": "", "lock": "system", "workspace 3": "", "": "", "bind": ""}
     kinds |= {
         'bind "SUPER + M"': "system",
         'bind "SUPER + C"': "close",
@@ -694,3 +714,29 @@ def test_the_config_that_was_read(tmp_path, monkeypatch):
     assert hypr.config_file() is None
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert hypr.config_file() == config
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Kill Code nicht", "Never kill Code", "Schiess Code nicht ab", "Schliess Code nie mit Gewalt", "Kill Code\nstopp"],
+)
+def test_force_is_not_what_they_ruled_out(said):
+    assert not session.asks_for_force(said) and session.asks_for_force("Er reagiert nicht, kill Code")
+
+
+@pytest.mark.parametrize("name", ["Firefox tab", "the tab in Firefox", "Datei", "Kalender", "Stream", "Code Review"])
+def test_what_only_sounds_like_an_app_is_not_closed(desktop, name):
+    there = desktop(*map(window, ("firefox", "org.gnome.Nautilus", "blender", "steam", "Code")))
+    assert run(f'close "{name}"').problem and len(there.windows) == 5
+
+
+def test_keys_of_their_own_that_end_something_go_through_desk(desktop):
+    there = desktop(window("kitty"))
+    there.binds = [bind("M", "exit"), bind("C", "close"), bind("T", "exec_cmd")]
+    assert 'desk bind "SUPER + M"' in desk.theirs("cmd + m") and "desk bind" in desk.theirs("super + c")
+    assert not desk.theirs("super + z")
+
+
+def test_only_what_can_be_undone_cuts_a_sentence_short():
+    assert q.Quick(desk="workspace 3").harmless and q.Quick(program=("wpctl",)).harmless
+    assert not q.Quick(desk='close "Firefox"').harmless and not q.Quick(desk="lock").harmless

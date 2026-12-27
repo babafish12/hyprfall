@@ -17,6 +17,7 @@ from .. import _hyprland as hypr
 from ..act.open_linux import LINK, find_app, folder_of, installed_apps
 from .lines import Step
 from .open_windows import KINDS, Desktop
+from .desk import kind
 from .quick_desk import desk_line
 
 BROWSERS, TERMINALS = KINDS["browser"], KINDS["terminal"]
@@ -41,6 +42,7 @@ _SCROLL = r"(?:scroll(?:e|en|t)?|blätter(?:e|n)?|geh(?:e)?)"
 _LITTLE = r"(?: (?:ein|a) (?:bisschen|wenig|stück|bit|little))?"
 # what they say -> (where it works, what runs)
 _SAYINGS = (
+    (r"(?:geh(?:e)? |eine seite )?zurück|(?:go )?back", "browser", "press alt+left"),
     (rf"{_SCROLL}{_LITTLE} {_DOWN}{_LITTLE}|{_DOWN} scrollen|weiter (?:runter|nach unten)", "any", "down"),
     (rf"{_SCROLL}{_LITTLE} {_UP}{_LITTLE}|{_UP} scrollen|weiter (?:hoch|nach oben)", "any", "up"),
     (r"(?:scroll(?:e)? |geh(?:e)? )?ganz nach unten|scroll to the (?:bottom|end)|ans ende(?: der seite)?", "any", "press ctrl+end"),
@@ -51,7 +53,6 @@ _SAYINGS = (
     (r"(?:nächster|zum nächsten) tab|next tab", "browser", "press ctrl+tab"),
     (r"(?:vorheriger|voriger|letzter|zum vorherigen) tab|previous tab", "browser", "press ctrl+shift+tab"),
     (r"(?:letzten |geschlossenen )?tab wieder öffnen|reopen (?:the )?(?:last |closed )?tab", "browser", "press ctrl+shift+t"),
-    (r"(?:geh(?:e)? |eine seite )?zurück|(?:go )?back", "browser", "press alt+left"),
     (r"(?:geh(?:e)? )?vorwärts|(?:go )?forward", "browser", "press alt+right"),
     (r"(?:seite )?(?:neu laden|aktualisieren)|(?:lade|aktualisiere) die seite(?: neu)?|(?:reload|refresh)(?: the page)?",
      "browser", "press f5"),
@@ -81,6 +82,11 @@ class Quick:
     step: Step | None = None
     program: tuple[str, ...] = ()
     desk: str = ""  # for desk.run
+
+    @property
+    def harmless(self) -> bool:
+        """Can be undone, so it need not wait for the rest of a long sentence."""
+        return not kind(self.desk) if self.desk else self.step is None or self.step.line != "press ctrl+w"
 
     @property
     def what(self) -> str:

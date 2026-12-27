@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .open_windows import KINDS, Desktop, bare
+from .open_windows import KINDS, Desktop, bare, kind_said
 
 _FILLERS = re.compile(
     r"\b(?:wieder|gleich|sofort|einfach|eben|einmal|ganz|komplett|etwas|(?:ein )?(?:bisschen|wenig|stück)|mir|nun|also|"
@@ -95,6 +95,8 @@ _THERE = rf"(?:{_TO} )?{_THE}"
 _GOING = r"(?: (?:wechseln|gehen|springen|öffnen|zeigen|anzeigen|zurück|back))?"
 _CLOSE, _CLOSING = r"(?:schliess(?:e|en|t)?|beende[nt]?|close|quit)", r"(?:schliessen|beenden|zumachen|zu machen)"
 _PUT = r"(?:(?:(?:ver)?schieb|schick|beweg|bring|leg|setz|pack)(?:e|en)?|move|send|put)"
+# Without the word "workspace": "setz Spotify auf 50" is about how loud it is.
+_SEND, _TEN = _PUT.replace("|setz", ""), _N.replace(r"\d{1,2}", "[1-9]|10")
 _FULL = r"(?:voll ?bild(?: ?modus)?|full ?screen(?: mode)?)"
 _THING = rf"(?:{_SCREEN}|computer|rechner|pc|laptop|notebook|sitzung|session)"
 
@@ -109,7 +111,7 @@ _SAYINGS: tuple[tuple[str, ...], ...] = (
     ("workspace special", rf"{_GO}scratch ?pad"),
     ("monitor {way}", rf"{_VERB} {_THERE}{_any('way', _TURN, _OTHER)} {_SCREEN}"),
     ("send {x} {n}", rf"{_PUT} {_X} {_THERE}{_SPACE} {_N}", rf"{_X} {_THERE}{_SPACE} {_N} {_PUT}"),
-    ("send {x} {n}", rf"{_PUT} {_X} (?:auf|nach|zu|to|on) {_N}", rf"{_X} (?:auf|nach|zu) {_N} {_PUT}"),
+    ("send {x} {n}", rf"{_SEND} {_X} (?:auf|nach|zu|to|on) {_TEN}", rf"{_X} (?:auf|nach|zu) {_TEN} {_SEND}"),
     ("send {x} {n}", rf"{_PUT} {_X} {_THERE}{_NTH} {_SPACE}", rf"{_X} {_THERE}{_NTH} {_SPACE} {_PUT}"),
     ("send {x} {way}", rf"{_PUT} {_X} {_THERE}{_any('way', _NEXT)} {_SPACE}"),
     ("send {x} monitor {way}", rf"{_PUT} {_X} {_THERE}{_any('way', _TURN, _OTHER)} {_SCREEN}"),
@@ -186,5 +188,8 @@ def _window(said: str, line: str, desktop: Desktop) -> str | None:
         return None if unclear else ""
     if not desktop.knows(name := bare(said)):
         return None
+    front = str((desktop.front or {}).get("class") or "")
+    if line.startswith("close") and kind_said(name) in ("terminal", "files") and KINDS["editor"].search(front):
+        return None  # an editor has these, too
     one = line == "close {x}" and re.search(r"(?:fenster|window)$", said)
     return f'{"window " if one else ""}"{name}"'

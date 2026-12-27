@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import traceback
 from typing import Any, Callable, Iterable
 
 from .. import _hyprland as hypr
@@ -246,6 +247,8 @@ class Knowledge:
             await self._build()
         except hypr.HyprlandError:
             pass  # what was known before is still the best there is
+        except Exception:
+            traceback.print_exc()
 
 
 async def _whole() -> str:

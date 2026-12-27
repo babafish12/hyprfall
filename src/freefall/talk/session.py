@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+from typing import Callable
 
 from .. import _hyprland as hypr
 from .open_windows import NotDone
@@ -44,14 +45,20 @@ _SAID = {
     "logout": (
         rf"melde mich (?:vom|von dem|von meinem|am|aus dem) {_THING} ab",
         rf"mich (?:vom|von dem|am) {_THING} abmelden",
-        r"(?:beende|schliesse?) (?:die |meine |diese )?(?:sitzung|session)",
-        r"(?:die |meine |diese )?(?:sitzung|session) beenden",
-        rf"(?:log|sign) me (?:out|off) (?:of|from) {_IT}|(?:end|quit) (?:the|my|this) session",
+        rf"(?:log|sign) me (?:out|off) (?:of|from) {_IT}",
     ),
 }
 WAYS = tuple(_SAID)
 # These could be about a web page, so they have to be all that was said.
-_ALONE = {"logout": (r"melde mich ab", r"mich abmelden", r"log me (?:out|off)")}
+_ALONE = {
+    "logout": (
+        r"melde mich ab|mich abmelden|log me (?:out|off)|(?:end|quit) (?:the|my|this) session",
+        r"(?:beende|schliesse?) (?:die |meine |diese )?(?:sitzung|session)",
+        r"(?:die |meine |diese )?(?:sitzung|session) beenden",
+    )
+}
+_SCREEN = rf"(?:(?:den|das|die|meinen|the|my) )?(?:bildschirm|screen|display|sitzung|session|{_THING})"
+_LOCK = re.compile(rf"(?:sperre?|lock) {_SCREEN}(?: ab)?|{_SCREEN} (?:ab)?(?:sperren|locken)|sperren|lock it|lock up")
 _MENU = re.compile(
     r"(?:öffne|zeige?|open|show) (?:mir |me )?(?:das |the )?"
     r"(?:power|ausschalt|abmelde|sitzungs|session|logout|shutdown) ?(?:menü|menu)"
@@ -65,13 +72,14 @@ _BUT = re.compile(
     r"\b(?:nicht|nie|niemals|kein\w*|ohne|wenn|falls|sobald|bevor|nachdem|während|bis|ob|wie|warum|wieso|was|soll\w*|"
     r"morgen|später|nachher|heute|um|in \d+|in (?:einer|einem|zwei|drei|fünf|zehn|fünfzehn|zwanzig|dreissig)|"
     r"not|don ?t|never|no|if|when|once|unless|before|after|until|how|why|what|should|later|tomorrow|tonight|in an?|at \d+|"
-    r"schreib\w*|tipp\w*|diktier\w*|übersetz\w*|heisst|bedeutet|frag\w*|sag\w*|write|type|translate|means?|ask|say\w*|tell)\b"
+    r"schreib\w*|tipp\w*|diktier\w*|übersetz\w*|heisst|bedeutet|frag\w*|sag\w*|write|type|translate|means?|ask|say\w*|tell|"
+    r"wart\w*|wait\w*)\b"
 )
+_NO = r"(?:nicht|nichts|nie|niemals|kein\w*|ohne|not|don'?t|never|no|without|nein|stopp?|abbrechen|cancel)"
 _FORCED = (
-    r"(?:erzwing\w*|erzwung\w*|zwing\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|forc\w+|abschie(?:ss|ß)\w*|abwürg\w*|"
+    r"(?:erzwing\w*|erzwung\w*|zwing(?!end)\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|forc\w+|abschie(?:ss|ß)\w*|abwürg\w*|"
     r"(?:schie(?:ss|ß)|würg)e? .{1,30} ab)"
 )
-_GENTLY = re.compile(rf"(?i)\b(?:nicht|kein\w*|ohne|not|don'?t|without)(?: \w+){{0,2}} {_FORCED}\b")
 _BY_FORCE = re.compile(rf"(?i)\b{_FORCED}\b")
 
 
@@ -81,14 +89,40 @@ def _clauses(said: str) -> list[str]:
     return [" ".join(words) for words in clauses if words]
 
 
-def asks_for(what: str, said: str) -> bool:
-    """Whether they said to end the session like this (one of WAYS)."""
+def _is(patterns: tuple[str, ...], clause: str) -> bool:
+    return any(re.fullmatch(pattern, clause) for pattern in patterns)
+
+
+def takes_back(said: str) -> bool:
+    return re.search(rf"(?i)\b{_NO}\b", said) is not None
+
+
+def _orders(what: str, said: str) -> bool:
+    """Whether this one utterance is the command, or ends with an "and" and
+    the command. After any other comma it may be a quote, a condition, a joke."""
     clauses = _clauses(said)
-    if _BUT.search(" ; ".join(clauses)):
+    if not clauses or _BUT.search(" ; ".join(clauses)):
         return False
-    if any(re.fullmatch(pattern, clause) for pattern in _SAID[what] for clause in clauses):
-        return True
-    return len(clauses) == 1 and any(re.fullmatch(pattern, clauses[0]) for pattern in _ALONE.get(what, ()))
+    if what == "lock":  # costs nothing, so it may stand anywhere
+        return any(_LOCK.fullmatch(clause) for clause in clauses)
+    if len(clauses) == 1:
+        return _is(_SAID[what] + _ALONE.get(what, ()), clauses[0])
+    rest = re.sub(r"(?i)\s*,?\s*\b(?:und|and)\b", " ", said).strip(" .!?")
+    return _is(_SAID[what], clauses[-1]) and not re.search(r"[,.;:!?]", rest)
+
+
+def _last_word(said: str, wants: Callable[[str], bool]) -> bool:
+    """Each line is something they said. A later "no" takes it back."""
+    asked = False
+    for line in said.splitlines():
+        asked = wants(line) or asked and not takes_back(line)
+    return asked
+
+
+def asks_for(what: str, said: str) -> bool:
+    """Whether they said to end the session like this (one of WAYS), or to
+    "lock" it."""
+    return _last_word(said, lambda line: _orders(what, line))
 
 
 def asks_for_menu(said: str) -> bool:
@@ -97,7 +131,11 @@ def asks_for_menu(said: str) -> bool:
 
 
 def asks_for_force(said: str) -> bool:
-    return bool(_BY_FORCE.search(said)) and not _GENTLY.search(said)
+    def wants(line: str) -> bool:
+        parts = re.split(r"[.,;:!?]", line)
+        return any(_BY_FORCE.search(part) and not takes_back(part) for part in parts)
+
+    return _last_word(said, wants)
 
 
 async def end(what: str) -> None:

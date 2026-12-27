@@ -48,6 +48,7 @@ from .listen import AFTER_NAME_S, Ear
 from .overlay import EscKey, Overlay
 from .quick import Quick, plain, quick, run_program
 from .run import TIMED_OUT, Result, Run
+from .session import takes_back
 from .texts import how_to
 from .words import Words, pick_language
 
@@ -71,7 +72,8 @@ _YES = re.compile(
 # Said about the text and the drawings on the screen, while there are some.
 _AWAY = re.compile(
     r"(?:mach(?:e)?|nimm|tu|räum(?:e)?)?(?: das| den| die| es| alles)?(?: text| markierung(?:en)?| antwort)? ?(?:weg|ausblenden)|"
-    r"blende? (?:das|den text|es|alles) aus|schlie(?:ss|ß)e? (?:die antwort|den text)|"
+    r"mach(?:e)? (?:das|es|die antwort|den text) zu|(?:das|es|die antwort|den text) zu ?machen|"
+    r"blende? (?:das|den text|es|alles) aus|schlie(?:ss|ß)e? (?:das|es|die antwort|den text)|"
     r"(?:hide|close|clear|dismiss) (?:that|this|it|the text|the answer|the drawing|the screen)|danke|thanks|thank you"
 )
 _FORGET = re.compile(
@@ -146,9 +148,10 @@ class Job:
 
     def __init__(self, said: str, *, unsure: bool = False, draft: bool = False):
         self.said, self.unsure = said, unsure
+        self._parts = [(said, unsure)]  # what was said when, and whether without the name
         self.kill = KillSwitch()
         self.run: Run | None = None
-        self.late: list[str] = []  # said in the moment it ended
+        self.late: list[tuple[str, bool]] = []  # said in the moment it ended
         self.task: asyncio.Task | None = None
         self.held = draft
         self.certain = asyncio.Event()  # these are the words, and nobody is speaking
@@ -165,6 +168,12 @@ class Job:
     def draft(self) -> bool:
         return not self.certain.is_set()
 
+    @property
+    def named(self) -> str:
+        """What was surely meant for freefall, a line for each time they spoke.
+        Of the rest only a "no" counts."""
+        return "\n".join(w if not unsure else "nicht" for w, unsure in self._parts if not unsure or takes_back(w))
+
     def attach(self, run: Run) -> None:
         self.run = run
         if self.held:
@@ -173,7 +182,7 @@ class Job:
     def rephrase(self, words: str) -> None:
         """This is what they have said so far."""
         if plain(words) != plain(self.said):
-            self.said = words
+            self.said, self._parts[0] = words, (words, self.unsure)
             if self.run is not None:
                 self.run.restate(words)
 
@@ -187,9 +196,10 @@ class Job:
 
     def add(self, words: str, unsure: bool = False) -> None:
         if self.run is not None and self.run.over:
-            self.late.append(words)
+            self.late.append((words, unsure))
             return
         self.said = f"{self.said}. {words}"
+        self._parts.append((words, unsure))
         if self.run is not None:
             self.run.add(words, unsure)
         self.go_on()
@@ -276,7 +286,7 @@ class Talk:
             on_early=self._early,
             on_said=self._said,
             on_nothing=self._nothing,
-            quick=lambda words: self._quick(words) is not None,
+            quick=lambda words: (found := self._quick(words)) is not None and found.harmless,
             bare=lambda words: self._job is not None and is_stop(words),
             on_pause=self._pausing,
         )
@@ -725,7 +735,12 @@ class Talk:
         """`clear`: without freefall's own note on it. Its text and drawings
         never are."""
         if not clear:
-            return await asyncio.to_thread(look_at, self._capture, self.cfg)
+            await self.overlay.hide()
+            try:
+                return await asyncio.to_thread(look_at, self._capture, self.cfg)
+            finally:
+                if not self._looking:
+                    self.overlay.unhide()
         self._looking += 1
         try:
             if not self.control.in_bar:
@@ -792,7 +807,7 @@ class Talk:
             job.add(words, unsure)
         elif hypr.locked():
             pass
-        elif (found := self._quick(words)) is not None and not (unsure and found.desk == "close"):
+        elif (found := self._quick(words)) is not None and not (unsure and found.desk in ("close", "lock")):
             # "Mach das Fenster zu" without the name may be about the one in the wall.
             self._later(self._quickly(words, found, unsure))
         else:
@@ -865,7 +880,7 @@ class Talk:
     def _too_late_for(self, job: Job) -> None:
         """What they said while it was ending is the next request."""
         if job.late and self._job is None:
-            self._take(" ".join(job.late))
+            self._take(" ".join(words for words, _ in job.late), unsure=any(unsure for _, unsure in job.late))
 
     def _remember(self, result: Result, steps: list[str], waited: dict[str, float]) -> None:
         now, outcome = time.monotonic(), result.text or result.reason
@@ -1303,7 +1318,7 @@ class _Hands:
                 review_s=cfg.talk_review_s,
                 review=talk.review,
                 announce=talk.words.review,
-                desk=lambda what: desk.run(what, said=job.said, unsure=job.unsure),
+                desk=lambda what: desk.run(what, said=job.said, unsure=not job.named, named=job.named),
                 trace=talk._trace,
                 max_edge=max(self._view.image.size),
                 gate=talk.gate(),

@@ -56,17 +56,20 @@ class _Order:
     words: _Words
     said: str
     unsure: bool
+    named: str  # what of it was surely meant for freefall, a line for each time they spoke
 
 
-async def run(args: str, *, said: str, unsure: bool = False) -> Outcome:
+async def run(args: str, *, said: str, unsure: bool = False, named: str | None = None) -> Outcome:
     """What follows `desk` in a line. `said`: their own words. `unsure`: they
-    did not say the name, so it may not have been for freefall."""
+    did not say the name, so it may not have been for freefall. `named`: the
+    part of `said` with the name, if that is not all or nothing."""
     words = _Words(args)
     verb = words.first()
+    named = named if named is not None else "" if unsure else said
     if verb not in _ACTIONS:
         return Outcome(f"there is no desk {verb!r}, only: {', '.join(_ACTIONS)}")
     try:
-        done = await _ACTIONS[verb](_Order(verb, words, said, unsure))
+        done = await _ACTIONS[verb](_Order(verb, words, said, unsure, named))
     except (NotDone, hypr.HyprlandError) as exc:
         return Outcome(str(exc))
     except Exception as exc:  # a mistake in here, or an answer nobody expected
@@ -86,7 +89,31 @@ def kind(args: str) -> str:
         except hypr.HyprlandError:  # then it cannot be run either
             return ""
         return "system" if effects & {"session", "menu"} else "close" if effects & {"kill", "close"} else ""
-    return "close" if verb in ("close", "kill") else "system" if verb in session.WAYS else ""
+    return "close" if verb in ("close", "kill") else "system" if verb in (*session.WAYS, "lock") else ""
+
+
+def has_own_guard(args: str) -> bool:
+    """Whether it only does what they have said in as many words, so that
+    nobody has to be asked."""
+    words = _Words(args)
+    verb = words.first()
+    if verb == "bind":
+        try:
+            return bool({b.effect for b in _on_key(words.name)} & {"session", "menu", "kill"})
+        except hypr.HyprlandError:
+            return False
+    return verb in (*session.WAYS, "lock", "kill")
+
+
+def theirs(pressed: str) -> str:
+    """Why these keys are not simply pressed: what they do is for `desk`."""
+    try:
+        found = [b for b in _on_key(pressed) if b.effect in ("session", "menu", "kill", "close", "lock")]
+    except hypr.HyprlandError:
+        return ""
+    if not found:
+        return ""
+    return f'not run, in their Hyprland {found[0].keys} is: {found[0].does}. Write desk bind "{found[0].keys}" for it'
 
 
 class _Words:
@@ -134,7 +161,9 @@ def _again(window: dict) -> dict:
 
 def _monitor() -> dict:
     """The one they are at."""
-    return next(m for m in hypr.monitors() if m.get("focused"))
+    if (found := next((m for m in hypr.monitors() if m.get("focused")), None)) is None:
+        raise NotDone("no monitor has the focus right now")
+    return found
 
 
 def _workspace_now() -> str:
@@ -143,7 +172,11 @@ def _workspace_now() -> str:
 
 # --- closing
 
+_SPACE = re.compile(r"(?i)arbeits|workspace|work space|desktop|schreibtisch|leer|räum|clear|empty")
 _ALL = re.compile(r"(?i)\b(?:alle[sn]?|sämtliche\w*|jedes|all|every(?:thing)?)\b")
+
+
+_THINGS = r"datei|file|dokumente?|documents?|ordner|folders?|seiten?|pages?|dialoge?|popups?|menüs?|menus?"
 
 
 async def _close(order: _Order) -> Outcome:
@@ -153,6 +186,8 @@ async def _close(order: _Order) -> Outcome:
         window = desktop.titled(words.name) if words.name else desktop.in_front()
         name, windows = desktop.name(window), [window]
     elif words.take("workspace"):
+        if not _ALL.search(order.said) and not _SPACE.search(order.said):
+            raise NotDone("they did not say that a whole workspace is to be closed: name what is")
         place = words.name.lower() or _workspace_now().lower()
         name = f"everything on workspace {place}"
         windows = [w for w in desktop.windows if workspace_of(w).lower() == place and not w.get("pinned")]
@@ -161,10 +196,12 @@ async def _close(order: _Order) -> Outcome:
             raise NotDone("they did not say that everything is to be closed: name what is")
         name, windows = "all windows", desktop.windows
     elif every:
-        apps = desktop.matching(words.name)
+        apps = desktop.matching(words.name, surely=True)
         name, windows = " and ".join(a.name for a in apps), [w for a in apps for w in a.windows]
-    elif bare(words.name) == "tab":
+    elif re.search(r"(?i)\btabs?\b", words.name):
         raise NotDone("a tab is no window: press ctrl+w closes it")
+    elif re.fullmatch(_THINGS, bare(words.name)):
+        raise NotDone(f"{words.name!r} is something in a window, not an app: name the app, or close it inside")
     elif bare(words.name):
         app, windows = desktop.to_close(words.name)
         name = app.name if len(windows) == len(app.windows) else f"one of {len(app.windows)} {app.name} windows"
@@ -180,7 +217,7 @@ async def _close(order: _Order) -> Outcome:
 
 
 async def _kill(order: _Order) -> Outcome:
-    if not session.asks_for_force(order.said):
+    if not session.asks_for_force(order.named):
         raise NotDone(
             "ending an app by force takes their own word for it, such as 'erzwinge es'; close lets it save first"
         )
@@ -596,10 +633,10 @@ async def _bind(order: _Order) -> str:
 
 def _allowed(b: binds.Bind, order: _Order) -> None:
     """Their keys do what they say, but not what takes more than that."""
-    said = "" if order.unsure else order.said
+    said = order.named
     if b.effect == "unknown":
         raise NotDone(f"freefall cannot tell what {b.keys} does: they have to press it themselves")
-    if b.effect == "kill" and not session.asks_for_force(order.said):
+    if b.effect == "kill" and not session.asks_for_force(said):
         raise NotDone(f"{b.keys} ends an app by force, which takes their own word for it")
     if b.effect in ("session", "menu") and not any(session.asks_for(way, said) for way in session.WAYS):
         if b.effect == "session" or not session.asks_for_menu(said):
@@ -610,7 +647,7 @@ async def _leave(order: _Order) -> str:
     """logout, suspend, reboot, shutdown."""
     if order.unsure:
         raise NotDone(f"they did not say your name, and {order.verb} ends what they are doing. {session.IN_FULL}")
-    if not session.asks_for(order.verb, order.said):
+    if not session.asks_for(order.verb, order.named):
         raise NotDone(f"{order.verb} ends what they are doing. {session.IN_FULL}")
     await session.end(order.verb)
     return {"shutdown": "switched the computer off", "reboot": "restarted the computer"}.get(order.verb, order.verb)
@@ -618,6 +655,8 @@ async def _leave(order: _Order) -> str:
 
 async def _lock(order: _Order) -> str:
     """With their own lock screen, if they have a key for it."""
+    if not session.asks_for("lock", order.named):
+        raise NotDone("they did not say, with your name, that the screen is to be locked")
     own = next((b for b in binds.bound() if b.effect == "lock" and not b.submap), None)
     if own is not None:
         binds.press(own)

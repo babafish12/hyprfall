@@ -13,12 +13,13 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .. import _hyprland as hypr
-from .hotkey import EVENT, MODIFIERS
+from .hotkey import MODIFIERS
 
 _NAMES = {**MODIFIERS, "MOD1": 8, "CAPS": 2, "MOD2": 16, "MOD3": 32, "MOD5": 128, "META": 64, "CMD": 64, "WINDOWS": 64}
 _NAMES |= {"STRG": 4, "UMSCHALT": 1}
@@ -78,7 +79,11 @@ def remember(recorded: list[dict]) -> None:
 
 def bound() -> list[Bind]:
     """The keys that are bound right now."""
-    live = [b for b in hypr.query("binds") if not b.get("catch_all") and b.get("description") != EVENT]
+    live = [
+        b
+        for b in hypr.query("binds")
+        if not b.get("catch_all") and not str(b.get("description")).startswith("freefall")
+    ]
     config: dict[tuple[int, str, str], list[dict]] = {}
     for item in _recorded:
         if not item.get("off"):
@@ -142,7 +147,7 @@ def _meaning(name: str, details: list[str], item: dict) -> tuple[str, str, str]:
         return does[:80] or "a function of their own", "", effect
     if name in ("exec_cmd", "exec_raw"):
         line = details[0] or str(first or "")
-        return command(line) or "a command", program(line), _effect(name, line)
+        return command(line) or "a command", program(line), _effect(name, line) if line else "unknown"
     effect = _effect(name, " ".join([*details, str(first or "")]))
     if item:
         return action(str(item.get("does")), first), "", effect
@@ -172,12 +177,17 @@ _ENDS = re.compile(
     r"(?i)\b(?:power-?off|reboot|shutdown|halt|hibernate|suspend|hybrid-sleep|kexec|log-?out|hyprshutdown)\b"
     r"|\b(?:terminate|kill)-(?:session|user|seat)\b|\buwsm\s+stop\b|\bdispatch\s+exit\b|\bdsp\.exit\b"
     r"|\bsystemctl\b[^;|&\n]*\b(?:exit|sleep|stop\s+\S*(?:session|wayland|hyprland))"
+    r"|\b(?:init|telinit)\s+[06]\b|\brtcwake\b|\bkill\s+(?:-\S+\s+)?-1\b"
     r"|\b(?:pkill|killall|kill)\b[^;|&\n]*(?:hyprland|wayland-wm|\$USER|\$UID)"
 )
 _MENU = re.compile(
     r"(?i)power-?_?menu|\bwlogout\b|\bwleave\b|\bnwg-bar\b|(?:session|logout|exit|leave)-?_?(?:menu|screen)"
 )
-_KILLS = re.compile(r"(?i)\bhyprctl\s+kill\b|\bwindow\.kill\b")
+_KILLS = re.compile(
+    r"(?i)\bhyprctl\s+kill\b|\bwindow\.kill\b|\bdispatch\s+(?:forcekill|kill(?!active)|signal)\w*|"
+    r"\bkill\b[^;|&\n]*\bactivewindow\b"
+)
+_CLOSES = re.compile(r"(?i)\bdispatch\s+(?:killactive|closewindow)\b|\bwindow\.close\b")
 _LOCKS = re.compile(r"(?i)\b(?:hypr|sway|gtk|way|i3|s)?lock\b|\block-?(?:session|screen)\b")
 
 
@@ -187,7 +197,7 @@ def _effect(name: str, text: str) -> str:
     if (what := name.rsplit(".", 1)[-1]) in ("kill", "signal", "close"):
         return "close" if what == "close" else "kill"
     for part in (text, _script(text)):
-        for effect, pattern in (("menu", _MENU), ("session", _ENDS), ("kill", _KILLS)):
+        for effect, pattern in (("menu", _MENU), ("session", _ENDS), ("kill", _KILLS), ("close", _CLOSES)):
             if part and pattern.search(part):
                 return effect
     return "lock" if name in ("exec_cmd", "exec_raw", "global") and _LOCKS.search(text) else ""
@@ -198,8 +208,14 @@ def _script(line: str) -> str:
     switch the computer off often is one, under any name."""
     for word in (word for part in _parts(line) for word in part[:2]):
         path = Path(os.path.expandvars(os.path.expanduser(word)))
+        if "/" not in word:
+            path = Path(shutil.which(word) or path)
         try:
-            if path.is_relative_to(Path.home()) and path.stat().st_size < 65536:
+            if (
+                not re.match(r"/(?:usr/(?!local/)|s?bin/)", str(path))
+                and path.is_absolute()
+                and path.stat().st_size < 65536
+            ):
                 text = path.read_bytes()
                 if text.startswith(b"#!"):
                     return text.decode("utf-8", "replace")
@@ -285,8 +301,9 @@ _ASIDE = set(  # what a line of shell does around the program it is about
 )
 _REDIRECT = re.compile(r"(?:\d|&)?>{1,2}\s*&?\s*[^\s;&|)]+|<{1,3}\s*[^\s;&|)]+")
 _SECRET = re.compile(
-    r"(?i)pass|secret|token|key|auth|bearer|cred|pwd|otp|pin\b|user|login|cookie|header|session|account"
+    r"(?i)pass|secret|token|key|auth|bearer|cred|pwd|otp|pin\b|user|login|cookie|header|session|account|code"
 )
+_LETS_IN = re.compile(r"(?i)login|vpn|passw|secret|unlock|decrypt|mount")  # a program called so gets some
 _TELLS = re.compile(r"(?i)passw|passphrase|secret|token|api-?key|bearer|credential|\bpwd\b|\botp\b|\bpin\b")
 _TAKES_VALUE = re.compile(r"-[pPuUkKHWdF]")
 _PLAIN = re.compile(
@@ -336,6 +353,8 @@ def _without_options(part: list[str]) -> list[str]:
 def _called(part: list[str]) -> tuple[str, list[str]]:
     """(name, arguments) of a program, or of the script it runs."""
     name, rest = os.path.basename(part[0]), part[1:]
+    if name in _RUNNERS and {"-c", "-e"} & set(rest):
+        return name, []
     if name in _RUNNERS and (script := next((w for w in rest if not w.startswith("-")), "")):
         return os.path.basename(script), []
     return name, rest
@@ -351,9 +370,11 @@ def command(line: str) -> str:
     told = []
     for name, rest in map(_called, _parts(line)[:3]):
         words, skip = [clean(name)[:32]], False
-        for word in rest if name not in _HUSH else ():
+        for word in rest if name not in _HUSH and not _LETS_IN.search(name) else ():
             if skip:
                 skip = False
+            elif re.match(r"-[pP]\w", word):
+                continue  # mysql -pPASSWORD
             elif link := re.match(r"(?i)https?://(?:[^/@\s]*@)?([a-z0-9.-]+)", word):
                 words.append(link[1])
             elif word.startswith("-") and _SECRET.search(word) or _TAKES_VALUE.fullmatch(word):

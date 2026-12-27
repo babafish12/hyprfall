@@ -36,8 +36,10 @@ from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from ..types import DisplayGeometry, Frame
 from . import consent
+from .desk import has_own_guard, theirs
 from .desk import kind as desk_kind
 from .lines import VERBS, Mark, Show, Step
+from .open_windows import title
 
 TOOK_OVER = "the user took over with the mouse or keyboard"
 ESCAPE = "the user pressed Esc"
@@ -527,7 +529,7 @@ class Desktop:
         """Run one step. None when it went through, else why it did not."""
         if self.killswitch.stopped:
             return "stopped"
-        early = self.early and self._held and _EARLY.match(step.line.strip()) is not None
+        early = self.early and self._held and _early(step.line)
         problem = await self._hands_off(early=early) or await self._step(step)
         if problem is not None:
             self.last = self.last or "failed"  # nothing new to wait for
@@ -558,6 +560,8 @@ class Desktop:
             # A window that opened by itself would get the keys.
             self._window = front
             return "not run, another window came to the front"
+        if cmd.verb == "press" and (own := await self._own_key(cmd.args["keys"])):
+            return own
         if self._elsewhere and _target(cmd):
             return "not run, this is another monitor now: look first"
         self._on = on
@@ -583,6 +587,14 @@ class Desktop:
                 self.last = cmd.verb
         return problem
 
+    async def _own_key(self, keys: list[str]) -> str:
+        """A key that closes something or ends the session in their Hyprland
+        goes the way that is asked about: `desk`. Why it is not pressed."""
+        if len(all_keys := [*self.executor.held.keys, *keys]) < 2:
+            return ""
+        pressed = " + ".join(all_keys)
+        return await asyncio.to_thread(theirs, pressed)
+
     async def _tell_desk(self, what: str) -> str | None:
         if self._desk is None:
             return "`desk` does not exist here"
@@ -599,6 +611,8 @@ class Desktop:
     async def _may_desk(self, what: str) -> bool:
         """Closing windows and ending the session have a setting of their own."""
         kind = desk_kind(what)
+        if self.asks.get(kind, "unless_said") == "unless_said" and has_own_guard(what):
+            return True  # it only does what they have said in full
         if not kind or not consent.must_ask(self.asks.get(kind, "unless_said"), kind, what, self.words):
             return True
         self._clear()
@@ -801,6 +815,15 @@ def _layers() -> frozenset[str]:
         return frozenset()
 
 
+_ENDING = re.compile(
+    r"(?i)log ?out|power|shut|reboot|restart|suspend|abmeld|ausschalt|herunterf|neu ?start|ruhezustand"
+)
+
+
+def _early(line: str) -> bool:
+    return _EARLY.match(line.strip()) is not None and not _ENDING.search(line)
+
+
 def describe_front() -> str:
     try:
         window = hypr.active_window()
@@ -808,4 +831,5 @@ def describe_front() -> str:
         window = None
     if window is None:
         return "No window is in front."
-    return f"In front: {window.get('class') or 'unknown app'}, {str(window.get('title') or '')[:100]!r}."
+    text = title(window, 100)
+    return f"In front: {window.get('class') or 'unknown app'}{f', {text!r}' if text else ''}."
