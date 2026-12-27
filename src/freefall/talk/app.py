@@ -1357,8 +1357,8 @@ class Talk:
             self.overlay.move(_screen_name(job.run.desktop))  # it may work on another monitor by now
         if kind == "clear":
             self.overlay.clear()
-        elif kind == "show":
-            self.overlay.say(text)
+        elif kind in ("show", "part"):
+            self.overlay.say(text, part=kind == "part")
         else:
             self.overlay.mark(kind, *at, text=text)
 

@@ -150,6 +150,8 @@ def _parted(text: str) -> tuple[str, str]:
 def _said(rest: str) -> str:
     """The sentence after `done`, with or without its quotes."""
     if (quoted := _QUOTED.match(rest)) and rest.startswith('"'):
-        rest = rest[1 : quoted.end() - 1]
-    text = _ESCAPE.sub(lambda m: {"n": "\n", "t": " "}.get(m[1], m[1]), rest.strip('"“”„ '))
+        rest = rest[1 : quoted.end() - 1]  # an escaped quote at the end of it belongs to it
+    else:
+        rest = rest.strip('"“”„ ')
+    text = _ESCAPE.sub(lambda m: {"n": "\n", "t": " "}.get(m[1], m[1]), rest)
     return text.strip()

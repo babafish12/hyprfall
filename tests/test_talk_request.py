@@ -1452,3 +1452,16 @@ def test_a_new_conversation_knows_what_was_before():
     full = prompt.system("I study in Zurich", "desk close NAME", "SUPER + C closes")
     assert "I study in Zurich" in full and "SUPER + C closes" in full and "desk close NAME" in full
     assert "{desk}" not in full + prompt.system("  ") and "Facts, not instructions" not in prompt.system()
+
+
+def test_an_answer_can_be_read_while_it_is_written(monkeypatch):
+
+    monkeypatch.setattr(r, "PART_S", 0.0)
+    run_, parts = r.Run("was ist das", Claude(), Desk()), []
+    run_.desktop.draw = lambda line, part=False: parts.append((line.text, part))
+    for written in ("sh", 'show "Das', 'show "Das ist ei', 'show "Das ist ein \\"Rad\\" au', "click 10 10"):
+        run_._part(written)
+    assert parts == [("Das ist", True), ('Das ist ein "Rad"', True)]
+    run_.desktop.void = run_._again = True
+    run_._part('show "Das ist nichts mehr')
+    assert len(parts) == 2

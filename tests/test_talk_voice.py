@@ -1057,3 +1057,10 @@ def test_browser_keys_are_not_for_other_windows(desk):
     desk["class"] = "kitty"
     assert q.quick("zurück") is None and q.quick("kopieren") is None  # Ctrl+C would end a program there
     assert q.quick("scroll runter").what == "down"
+
+
+def test_a_well_known_page_opens_at_once_unless_there_is_an_app_of_that_name(desk):
+    assert (
+        q.quick("Öffne YouTube").what == 'open "youtube.com"' and q.quick("geh auf GitHub").what == 'open "github.com"'
+    )
+    assert q.quick("öffne das YouTube Video") is None and q.quick("suche auf YouTube nach Katzen") is None

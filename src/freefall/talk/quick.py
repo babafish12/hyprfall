@@ -21,6 +21,19 @@ from .desk import kind
 from .quick_desk import desk_line
 
 BROWSERS, TERMINALS = KINDS["browser"], KINDS["terminal"]
+# Asked for by name, and meant as a page: their own app of that name comes first.
+SITES = {
+    "youtube": "youtube.com",
+    "you tube": "youtube.com",
+    "google": "google.com",
+    "gmail": "mail.google.com",
+    "google maps": "maps.google.com",
+    "github": "github.com",
+    "wikipedia": "wikipedia.org",
+    "chatgpt": "chatgpt.com",
+    "netflix": "netflix.com",
+    "reddit": "reddit.com",
+}
 _POLITE = re.compile(
     r"\b(?:bitte|mal|doch|jetzt|gerade|schnell|kurz|für mich|please|now|quickly|just|kannst du|könntest du|"
     r"can you|could you)\b"
@@ -154,6 +167,8 @@ def _openable(name: str) -> str | None:
         return None  # Claude sees which one is there already
     if folder_of(name):
         return name
+    if name in SITES and not find_app(name, installed_apps()):
+        return SITES[name]
     apps = installed_apps()
     app = find_app(name, {k: a for k, a in apps.items() if name in a.names or name == a.name.lower()})
     return app.name if app else None

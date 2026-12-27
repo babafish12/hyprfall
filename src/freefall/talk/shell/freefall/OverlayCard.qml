@@ -36,6 +36,9 @@ Item {
     readonly property string _look: `<style>code{font-family:'${Theme.monoFontFamily}';color:${accent};}b,th{font-weight:600;}th,td{padding:4px 18px 4px 0;}</style>`
 
     readonly property var _parts: Words.blocks(text)
+    property int _had: 0 // so many of them were there before
+
+    on_PartsChanged: Qt.callLater(() => root._had = root._parts.length)
 
     // Its kind, and for a list which one.
     function _sort(part) {
@@ -194,7 +197,7 @@ Item {
                     height: gap + (kind === "rule" ? 1 : words.height + 2 * around)
 
                     NumberAnimation on opacity {
-                        from: 0
+                        from: block.index < root._had ? 1 : 0 // one that grows is made anew
                         to: 1
                         duration: 160
                     }

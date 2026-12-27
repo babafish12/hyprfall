@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
@@ -40,6 +41,7 @@ MAX_WAIT_S = 900.0  # for slow things, altogether
 # So long what people say to each other waits while the request only waits too.
 # Every time it is twice as long, or a film would use up all the pictures.
 LATER_S, MAX_LATER_S = 8.0, 64.0
+PART_S = 0.1  # so often an answer grows on the screen while it is written
 TIMED_OUT = "the time limit was reached"
 LONG_AGO = "not run, some time has passed since the picture"
 CHECKED_AFTER = {"open", "press", "click", "double"}  # steps that show when they worked
@@ -118,6 +120,9 @@ class Run:
         self.looks = 0  # how many answers of Claude it took
         self.answer: list[str] = []  # what it has put on the screen for them to read
         self._drawn = False  # there is something of it on the screen
+        self._half = False  # and a paragraph that is not complete yet
+        self._part_at = 0.0
+        self._watching: asyncio.Task | None = None  # looks out for a page that still comes
         self._ended: str | None = None
         self._finished: str | None = None  # what it ends with if nothing else is to be done
         self._pictures = 0
@@ -275,6 +280,7 @@ class Run:
         self.desktop.void = self._late = False
         self._ended, answer = None, Answer()
         watching = asyncio.create_task(self._watch()) if message.watch else None
+        self._watching, self.conversation.on_part = watching, self._part
         try:
             async with contextlib.aclosing(self.conversation.ask(message.text, message.pictures)) as lines:
                 async for raw in lines:
@@ -296,6 +302,7 @@ class Run:
                 watching.cancel()
             for said in self._undecided():  # it was cut off before it could say so, and has to hear them again
                 said.told = False
+            self.conversation.on_part = None
         if answer.end is None:
             await self.conversation.interrupt()
         await self.desktop.nobody_speaks()  # what they say now may change what this answer is worth
@@ -350,6 +357,7 @@ class Run:
         if self.desktop.killswitch.stopped:
             return self._stopped()
         if self._again:
+            self.timings.clear()  # those were of an answer to half a sentence
             so_far = f"Run already: {_listed(answer.did)}. Nothing else" if answer.did else "Nothing"
             return Message(self._request(f"They had not finished speaking. {so_far} you wrote was run."))
         if self._late:
@@ -423,6 +431,28 @@ class Run:
             raise AgentError("the screen stayed locked", "stuck")
         return seen
 
+    def _part(self, written: str) -> None:
+        """A paragraph for them that is not complete yet: they can begin to read."""
+        now = time.monotonic()
+        if now - self._part_at < PART_S or not written.lstrip().startswith('show "') or not self._may_draw():
+            return
+        line = read(re.sub(r"\s\S*\Z", "", written) + '"')  # whole words
+        if not isinstance(line, Show):
+            return
+        self._part_at = now
+        self._got_to(line)
+        if not self._may_draw():  # now it knows of something else that they have said
+            return
+        if self._watching is not None:  # what changes from now on is our own card
+            self._watching.cancel()
+        self._half = True
+        self.desktop.draw(line, part=True)
+        self.timings.setdefault("first text", now)
+
+    def _may_draw(self) -> bool:
+        waits = self.desktop.waits_for_user or self.desktop.killswitch.stopped
+        return not (waits or self._again or self._new or self._late)
+
     def _put_up(self, line: Show | Mark | Clear, raw: str, answer: Answer) -> None:
         if isinstance(line, Mark) and self.desktop.closer(line) is not None:
             answer.aims[raw], self._finished = line, ""
@@ -435,6 +465,7 @@ class Run:
             self.drew += [_drew(line)] if isinstance(line, Mark) else []
             self._drawn, self._finished = True, ""
             self.timings.setdefault("first text", time.monotonic())
+        self._half = False
         self.desktop.draw(line)
         answer.did.append(raw)
 
@@ -523,7 +554,7 @@ class Run:
             news=[(said.words, said.aside) for said in news],
         )
         watch = seen.still and not seen.waited and not self._late
-        if self._drawn:  # every look would hide what they are reading
+        if self._drawn or self._half:  # every look would hide what they are reading
             watch, self.desktop.unwatched = False, answer.problem is None  # and nothing is refused for that twice
         return Message(text, [*seen.zooms, seen.frame.jpeg], watch)
 

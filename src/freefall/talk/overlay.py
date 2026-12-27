@@ -61,6 +61,7 @@ class Overlay:
         self._title = self._screen = ""
         self._next = ("", "")  # the same of the request that is running
         self._text: list[str] = []
+        self._part = False  # the last paragraph is still being written
         self._marks: list[dict] = []
         self._drawn = self._first = 0  # the number of the last drawing, and of the first of this answer
         self._running = False
@@ -107,10 +108,12 @@ class Overlay:
         if self._growing and screen != self._screen:
             self._screen, self._marks = screen, []
 
-    def say(self, paragraph: str) -> None:
-        """One more paragraph of the answer, in markdown."""
+    def say(self, paragraph: str, part: bool = False) -> None:
+        """One more paragraph of the answer, in markdown. `part`: so much of it
+        is there; the next one takes its place."""
         if paragraph.strip() and self._make_room():
-            self._text.append(paragraph.strip())
+            self._drop_half()
+            self._text, self._part = [*self._text, paragraph.strip()], part
             self._draw()
             self.unhide()
 
@@ -118,6 +121,7 @@ class Overlay:
         """Draw a circle, a box, an arrow or a note; see PLACES for `at`."""
         place = dict(zip(PLACES[kind], (round(float(v), 1) for v in at), strict=True))
         if self._make_room():
+            self._drop_half()
             self._marks.append({"kind": kind, **place, "text": text.strip()})
             self._draw()
             self.unhide()
@@ -126,9 +130,18 @@ class Overlay:
         """The request is over and nothing comes after this: what it has put up
         goes by itself from now on."""
         its_own = self._growing and self.showing
+        self._drop_half()
         self._running = False
-        if its_own:
+        if its_own and self.showing:
             self._draw()
+        elif its_own:
+            self._tell({"op": "clear"})
+            self._turned.set()
+
+    def _drop_half(self) -> None:
+        """A paragraph that was cut off: the rest of it will not come."""
+        if self._part:
+            self._text, self._part = self._text[:-1], False
 
     def clear(self, unread: bool = False) -> None:
         """Take the card, the marks and the caption away. With `unread` they
@@ -139,7 +152,7 @@ class Overlay:
                 self._marks = []
                 self._draw()
         elif self.showing or self._toast_ends:
-            self._text, self._marks, self._toast_ends = [], [], 0.0
+            self._text, self._marks, self._toast_ends, self._part = [], [], 0.0, False
             self._tell({"op": "clear"})
             self._turned.set()
 
@@ -199,7 +212,7 @@ class Overlay:
         if self._unwanted:
             return False
         if self._running and not self.used:
-            self._text, self._marks = [], []
+            self._text, self._marks, self._part = [], [], False
         if not self.showing:
             self._title, self._screen = self._next
             self._first = self._drawn + 1

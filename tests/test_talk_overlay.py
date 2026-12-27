@@ -1041,3 +1041,21 @@ def test_the_esc_that_closes_the_box_leaves_the_answer_up(compositor):
         await until(lambda: not shell.overlay.showing)
 
     with_esc(compositor, steps)
+
+
+def test_a_paragraph_that_is_still_written_is_replaced_by_the_next_one():
+    sent = []
+    overlay = o.Overlay(sent.append)
+    overlay.attach()
+    overlay.begin("was ist das", "eDP-1")
+    overlay.say("Ein")
+    for text, part in (("Das ist", True), ("Das ist ein Rad", True), ("Das ist ein Rad.", False), ("Es", True)):
+        overlay.say(text, part=part)
+    texts = [m["card"]["text"] for m in sent if m["op"] == "set"]
+    assert texts == [
+        "Ein",
+        "Ein\n\nDas ist",
+        "Ein\n\nDas ist ein Rad",
+        "Ein\n\nDas ist ein Rad.",
+        "Ein\n\nDas ist ein Rad.\n\nEs",
+    ]

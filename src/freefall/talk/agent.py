@@ -23,7 +23,7 @@ import re
 import signal
 import time
 from pathlib import Path
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Callable, Sequence
 
 from ..providers.chatgpt import _candidate_dirs, _path_dirs, trusted_executable
 
@@ -86,6 +86,7 @@ class Conversation:
         self._answering = False
         self._begun = False  # Claude Code has taken up the last message
         self._nudged = False
+        self.on_part: Callable[[str], None] | None = None  # the line that is being written, as far as it is there
         self._starting = asyncio.Lock()
         self._interrupts = 0
         self.closed = False
@@ -175,6 +176,8 @@ class Conversation:
                 rest, ready = _written(event.get("event") or {}, rest)
                 for line in ready:
                     yield line
+                if rest and self.on_part is not None:
+                    self.on_part(rest)
             elif event.get("type") == "result":
                 self._answering, self.used_at = False, time.monotonic()
                 if event.get("is_error") or event.get("subtype") not in (None, "success"):

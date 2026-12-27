@@ -947,13 +947,14 @@ class Desktop:
         part = part.resize((round(part.width * zoom), round(part.height * zoom)), Image.Resampling.LANCZOS)
         return Closer(encode_jpeg(part, 85), part.width, part.height, round(x0), round(y0), zoom)
 
-    def draw(self, line: Show | Mark | Clear) -> None:
+    def draw(self, line: Show | Mark | Clear, part: bool = False) -> None:
         """Put an answer or a mark on the screen, or take all of it away.
-        Claude gives it in pixels of its picture."""
+        Claude gives it in pixels of its picture. `part`: the paragraph is
+        still being written."""
         if isinstance(line, Clear):
             self._draw("clear", (), "")
         elif isinstance(line, Show):
-            self._draw("show", (), line.text)
+            self._draw("part" if part else "show", (), line.text)
         elif not self._elsewhere:  # else its numbers are for another monitor
             k = self.display.width_pt / self.frame.width
             self._draw(line.kind, tuple(v * k for v in line.at), line.text)
