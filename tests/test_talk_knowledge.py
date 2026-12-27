@@ -55,7 +55,7 @@ hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 """
 APPS_LUA = """
 hl.bind("SUPER + Q", hl.dsp.exec_cmd("kitty --title work"))
-hl.bind("SUPER + W", hl.dsp.exec_cmd("firefox https://steve:hunter2@example.org/?key=1"))
+hl.bind("SUPER + W", hl.dsp.exec_cmd("firefox https://anna:hunter2@example.org/?key=1"))
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("pkill fuzzel || fuzzel"))
 hl.bind("SUPER + T", hl.dsp.exec_cmd("wtype 'my secret phrase'"))
 hl.bind("SUPER + H", hl.dsp.exec_cmd("curl -H 'Authorization: Bearer eyJhbGciOiJ' https://home.example.org/light"))
@@ -192,7 +192,7 @@ def test_nothing_secret_is_told(config, hyprland):
         told = k.describe(recorded, binds.bound(), "") + k.now()
         for (
             secret
-        ) in "sk-live hunter2 steve phrase eyJ topsecret letmein abc123 abcdef 10.0.0.7 Passwords. Konto".split():
+        ) in "sk-live hunter2 anna phrase eyJ topsecret letmein abc123 abcdef 10.0.0.7 Passwords. Konto".split():
             assert secret not in told, secret
         assert "wtype" in told and "backup" in told and "KeePassXC" in told  # that they are there may be known
 
@@ -210,7 +210,7 @@ def test_nothing_secret_is_told(config, hyprland):
         ("app --api-key=abc123 --verbose", "app --verbose"),
         ("app --password abc123 run", "app run"),
         ("TOKEN=abc123 app", "app"),
-        ("sudo -u steve -p abc123 app", "app"),
+        ("sudo -u anna -p abc123 app", "app"),
         ("uwsm app -s abc123 -- app", "app"),
         ("env -u X TOKEN=abc123 setsid -f app", "app"),
         ("firefox 'https://a:b@example.org/x?session=1'", "firefox example.org"),

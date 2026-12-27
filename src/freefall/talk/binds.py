@@ -325,7 +325,7 @@ def _parts(line: str) -> list[list[str]]:
 
 
 def _without_options(part: list[str]) -> list[str]:
-    """What a wrapper runs: "-u steve -- kitty" -> "kitty"."""
+    """What a wrapper runs: "-u anna -- kitty" -> "kitty"."""
     if "--" in part:
         return part[part.index("--") + 1 :]
     while part and part[0].startswith("-"):
