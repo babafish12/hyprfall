@@ -7,6 +7,7 @@ import array
 import asyncio
 import random
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Li
 
 if sys.platform.startswith("linux"):
     from freefall.act.open_linux import App
+    from freefall.talk import listen as listening
     from freefall.talk import quick as q
     from freefall.talk import voice
     from freefall.talk.listen import Ear, after_name
@@ -105,8 +107,8 @@ def listen(*parts, opened=0.0, **more):
 
 def test_the_name_and_a_request_in_one_breath():
     assert listen("Freefall öffne Firefox", 1000) == [
-        "pause",
         "called",
+        "pause",
         ("early", "öffne Firefox", True),
         ("said", "öffne Firefox", True),
     ]
@@ -133,12 +135,12 @@ def test_talk_without_the_name_is_not_even_written_down():
 
 def test_the_name_after_other_talk_and_a_short_pause():
     log = listen("das ist so", 300, "Freefall scroll runter", 1000)
-    assert log[:2] == ["pause", "called"] and log[-1] == ("said", "scroll runter", True)
+    assert log[:2] == ["called", "pause"] and log[-1] == ("said", "scroll runter", True)
 
 
 def test_after_an_answer_the_name_is_not_needed_for_a_while():
     assert listen("und jetzt Physik", 1000, opened=5)[-1] == ("said", "und jetzt Physik", False)
-    assert listen("und jetzt Physik", 1000, opened=1e-9) == ["pause"]
+    assert listen("und jetzt Physik", 1000, opened=1e-9) == []
 
 
 def test_the_name_may_be_said_all_the_same():
@@ -152,7 +154,7 @@ def test_only_the_name_leaves_it_listening():
 
 
 def test_a_stop_counts_without_the_name_while_something_runs():
-    assert listen("stopp", 1000) == ["pause"]
+    assert listen("stopp", 1000) == []
     assert listen("stopp", 1000, bare=lambda words: words == "stopp")[-1] == ("said", "stopp", False)
 
 
@@ -176,7 +178,108 @@ def test_a_noise_is_nothing(made_of_it):
         h.voice.transcribe = transcribe
         return await h.hear(300, "x", 1000)
 
-    assert asyncio.run(go(1e-9)) == ["pause"] and asyncio.run(go(5)) == ["called", "pause", "nothing"]
+    assert asyncio.run(go(1e-9)) == [] and asyncio.run(go(5)) == ["called", "pause", "nothing"]
+
+
+@pytest.mark.parametrize(
+    "takes, at_the_pause",
+    [(1, ["called", "pause", ("early", "öffne Firefox", True)]), (6, ["pause"])],  # 90 ms, and 240
+)
+def test_the_words_are_there_when_a_silence_has_become_a_pause(takes, at_the_pause):
+    """Unless writing them down takes longer than that. Then they come after it."""
+
+    async def go():
+        h = Heard()
+        write = h.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            for _ in range(takes):
+                await asyncio.sleep(0)
+            return await write(pcm, rate)
+
+        h.voice.transcribe = transcribe
+        sound, then = silence(300) + h.voice.say("Freefall öffne Firefox") + silence(1200), None
+        for i in range(0, len(sound), CHUNK):
+            h.ear.feed(sound[i : i + CHUNK])
+            if then is None and "pause" in h.log:
+                then = list(h.log)
+            await asyncio.sleep(0)
+        return then, h.log
+
+    then, log = asyncio.run(go())
+    assert then == at_the_pause
+    assert sorted(map(str, log[:3])) == sorted(["called", "pause", str(("early", "öffne Firefox", True))])
+    assert log[3:] == [("said", "öffne Firefox", True)]
+
+
+def test_a_breath_after_the_name_changes_nothing():
+    assert listen("Freefall", 150, "öffne Firefox", 1000) == [
+        "called",
+        "pause",
+        ("early", "öffne Firefox", True),
+        ("said", "öffne Firefox", True),
+    ]
+
+
+def test_next_to_people_who_talk_only_their_pauses_are_looked_at():
+    async def go():
+        h, looks = Heard(), []
+        write = h.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            looks.append(len(pcm))
+            return await write(pcm, rate)
+
+        h.voice.transcribe = transcribe
+
+        async def looks_at(*parts):
+            before = len(looks)
+            await h.hear(*parts)
+            return len(looks) - before
+
+        at_first = await looks_at(300, "eins", 150, "zwei", 150, "drei", 300)
+        await h.hear(*(p for n in range(listening.OTHERS) for p in (f"w{n}", 300)))
+        later = await looks_at("eins", 150, "zwei", 150, "drei", 300)
+        return at_first, later, await h.hear("Freefall scroll runter", 1000)
+
+    at_first, later, log = asyncio.run(go())
+    assert (at_first, later) == (3, 1)
+    assert log[-1] == ("said", "scroll runter", True)
+
+
+def test_what_begins_almost_like_the_name_gets_a_longer_look():
+    async def go(first):
+        h = Heard()
+
+        async def transcribe(pcm, rate):
+            return first if len(pcm) / 2 / rate < 2.5 else "Freefall, scroll down"
+
+        h.voice.transcribe = transcribe
+        return await h.hear(300, " ".join(f"w{n}" for n in range(16)), 1000)
+
+    assert asyncio.run(go("Three for"))[-1] == ("said", "scroll down", True)
+    assert asyncio.run(go("And that is why")) == []
+
+
+def test_a_microphone_that_delivers_nothing_is_noticed_and_says_why(monkeypatch):
+    now = SimpleNamespace(s=0.0)
+    monkeypatch.setattr(listening, "time", SimpleNamespace(monotonic=lambda: now.s))
+    pytest.importorskip("numpy")
+    ear = Heard().ear
+
+    def after(seconds, sound=None):
+        for _ in range(round(seconds / 0.03)):
+            now.s += 0.03
+            if sound is not None:
+                ear.feed(sound)
+        return ear.deaf
+
+    room, zeros = silence(30), bytes(CHUNK)
+    assert after(10, room) == ""
+    assert after(1.5, zeros) == "" and after(1, zeros) == "silent"  # muted, or unplugged
+    assert after(0.03, room) == ""
+    assert after(1.5) == "" and after(1) == "no sound"
+    assert after(0.03, room) == ""
 
 
 def test_with_the_key_every_word_counts():
