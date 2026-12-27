@@ -30,7 +30,7 @@ desk focus "App"              also: desk focus left, desk focus last
 desk workspace 3              also: next, previous, back (the one before), empty, special
 desk send 3                   the window in front goes to that workspace, and they go along (with silent at the end they stay). Also: desk send "App" 3 (they stay here), desk send monitor right
 desk bring "App"              its window comes to this workspace
-desk fullscreen on            the window in front; desk fullscreen on "App" for another. In the same way: maximize, float, tile, pin, center, group, minimize, move left, swap left, resize smaller, resize wider, resize 1200x800, resize 60% 80% (of the monitor)
+desk fullscreen on            the window in front; desk fullscreen on "App" for another. In the same way: maximize, float, tile, pin, center, group, minimize, move left, swap left, resize smaller (or bigger, wider, narrower, taller, shorter), resize 1200x800, resize 1200 (only the width), resize 60% 80% (of the monitor)
 desk monitor right            goes to that monitor
 desk bind "SUPER + E"         does what that key of theirs does
 desk lock                     also desk logout, suspend, reboot, shutdown, and desk kill "App" to end it by force: only when they said just that
