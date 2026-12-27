@@ -132,16 +132,25 @@ class Overlay:
         its_own = self._growing and self.showing
         self._drop_half()
         self._running = False
-        if its_own and self.showing:
-            self._draw()
-        elif its_own:
-            self._tell({"op": "clear"})
-            self._turned.set()
+        if its_own:
+            self._draw_rest()
+
+    def cut_off(self) -> None:
+        """The rest of the last paragraph will not come."""
+        if self._part:
+            self._drop_half()
+            self._draw_rest()
 
     def _drop_half(self) -> None:
-        """A paragraph that was cut off: the rest of it will not come."""
         if self._part:
             self._text, self._part = self._text[:-1], False
+
+    def _draw_rest(self) -> None:
+        if self.showing:
+            self._draw()
+        else:
+            self._tell({"op": "clear"})
+            self._turned.set()
 
     def clear(self, unread: bool = False) -> None:
         """Take the card, the marks and the caption away. With `unread` they

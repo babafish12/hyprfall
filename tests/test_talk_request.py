@@ -1493,3 +1493,19 @@ def test_words_in_the_middle_of_a_paragraph_are_heard_and_the_half_is_no_answer(
         assert run_.unanswered == [("und auf Englisch", False)] and run_.answer == []
 
     asyncio.run(main())
+
+
+def test_a_paragraph_that_breaks_off_is_no_answer_to_what_they_have_said():
+    async def main():
+        run_, drawn = r.Run("was ist das", Claude(), Desk()), []
+        run_.desktop.draw = lambda line, part=False: drawn.append(line)
+        run_.add("erklär mir Physik")
+        run_._since[0].told = True
+        run_._part('show "Das ist ein ro')
+        assert drawn and run_.unanswered == [("erklär mir Physik", False)]
+        run_.aside("und das")
+        run_._since[1].told, run_._part_at = True, 0.0
+        run_._part('show "Das ist ein rotes Rad ')
+        assert len(drawn) == 1, "first the whole line says whether that was for it"
+
+    asyncio.run(main())

@@ -87,6 +87,7 @@ class Answer:
     end: Look | Done | Ignore | None = None
     did: list[str] = field(default_factory=list)  # the lines that had an effect
     ran: bool = False  # and there are steps among them
+    half: bool = False  # its last paragraph was cut off
     problem: tuple[Step, str] | None = None  # the step that did not go through, and why
     prose: list[str] = field(default_factory=list)
     aims: dict[str, Mark] = field(default_factory=dict)  # small marks, by their lines: their place is checked first
@@ -303,6 +304,9 @@ class Run:
             for said in self._undecided():  # it was cut off before it could say so, and has to hear them again
                 said.told = False
             self.conversation.on_part = None
+        if self._half:  # the rest of it will not come
+            self._half, answer.half = False, True
+            self.desktop.draw(Show(""), part=True)
         if answer.end is None:
             await self.conversation.interrupt()
         await self.desktop.nobody_speaks()  # what they say now may change what this answer is worth
@@ -440,7 +444,10 @@ class Run:
         if not isinstance(line, Show):
             return
         self._part_at = now
-        self._got_to(line)
+        # Which words Claude has got to is for the whole line to say: if this one
+        # breaks off, they still wait for an answer.
+        self._taken, self._refusals, self._finished = True, 0, None
+        self._meant()
         if not self._may_draw():  # now it knows of something else that they have said
             return
         if self._watching is not None:  # what changes from now on is our own card
@@ -451,14 +458,14 @@ class Run:
 
     def _may_draw(self) -> bool:
         waits = self.desktop.waits_for_user or self.desktop.killswitch.stopped
-        return not (waits or self._again or self._new or self._late)
+        return not (waits or self._again or self._new or self._late or self._undecided())
 
     def _put_up(self, line: Show | Mark | Clear, raw: str, answer: Answer) -> None:
         if isinstance(line, Mark) and self.desktop.closer(line) is not None:
             answer.aims[raw], self._finished = line, ""
             return
         if isinstance(line, Clear):
-            self.answer, self._drawn = [], False
+            self.answer, self.drew, self._drawn = [], [], False
             answer.aims.clear()
         else:
             self.answer += [line.text] if isinstance(line, Show) else []
@@ -537,6 +544,8 @@ class Run:
             what.append(f"Run so far: {_listed(answer.did)}. Nothing after that.")
         if answer.aims:
             what.append(f"Not drawn, because more was said: {_listed(answer.aims)}.")
+        if answer.half:
+            what.append("Your last show was cut off and is not on the screen. Write it again if it is still wanted.")
         if not seen.changed and not self._late and (answer.ran or answer.problem is None):
             what.append("The screen looks the same as before.")
         if seen.waited and (seconds := round(time.monotonic() - self._acted)):
@@ -554,7 +563,7 @@ class Run:
             news=[(said.words, said.aside) for said in news],
         )
         watch = seen.still and not seen.waited and not self._late
-        if self._drawn or self._half:  # every look would hide what they are reading
+        if self._drawn:  # every look would hide what they are reading
             watch, self.desktop.unwatched = False, answer.problem is None  # and nothing is refused for that twice
         return Message(text, [*seen.zooms, seen.frame.jpeg], watch)
 

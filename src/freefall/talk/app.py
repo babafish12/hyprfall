@@ -1246,7 +1246,8 @@ class Talk:
             f" ({looks} answers, {seen} pictures so far)"
         )
         steps = job.run.desktop.done if job.run is not None else []
-        self._remember(result, steps, waited, job.run.drew if job.run is not None else ())
+        drew, wrote = (job.run.drew, "\n\n".join(job.run.answer)) if job.run is not None else ([], "")
+        self._remember(result, steps, waited, drew, wrote)
         self._go_on_after(job)
         if not self.overlay.used and self._job is None:
             self._sweep(job.unread)
@@ -1281,14 +1282,21 @@ class Talk:
             self._begin(job, None)
 
     def _remember(
-        self, result: Result, steps: list[str], waited: dict[str, float], drew: list[str] = (), quick: bool = False
+        self,
+        result: Result,
+        steps: list[str],
+        waited: dict[str, float],
+        drew: list[str] = (),
+        wrote: str = "",
+        quick: bool = False,
     ) -> None:
         now, outcome = time.monotonic(), result.text or result.reason
         if drew and result.shown:
-            outcome = "It was shown to them on the screen."  # they may want the next step
+            outcome = wrote or "It was shown to them on the screen."  # they may want the next step
         self.past.append(prompt.Past(result.said, outcome, [*steps, *drew], now, quick))
         kept = [p for p in self.past if not p.quick][-PAST:]  # "louder", five times, pushes nothing out
-        self.past = [p for p in self.past if p in kept or p is self.past[-1]]
+        kept += [p for p in self.past if p.quick][-2:]
+        self.past = [p for p in self.past if p in kept]
         entry = {"at": time.time(), "said": result.said, "text": result.text, "ok": result.ok, "steps": steps[-30:]}
         self.history.appendleft({**entry, "seconds": round(waited.get("done", 0.0), 1)})
         self.control.changed()
@@ -1357,6 +1365,8 @@ class Talk:
             self.overlay.move(_screen_name(job.run.desktop))  # it may work on another monitor by now
         if kind == "clear":
             self.overlay.clear()
+        elif kind == "part" and not text:
+            self.overlay.cut_off()
         elif kind in ("show", "part"):
             self.overlay.say(text, part=kind == "part")
         else:
@@ -1496,7 +1506,11 @@ class Talk:
             if not self._apps:
                 self._apps = await asyncio.to_thread(_app_names)
             recent = time.monotonic() - self.cfg.talk_memory_minutes * 60
-            opening = prompt.opening(self._apps, [p for p in self.past if p.at >= recent and not p.quick])
+
+            def told(p: prompt.Past) -> bool:  # one of the notes says it already
+                return p.quick and any(repr(p.said) in note for note in notes)
+
+            opening = prompt.opening(self._apps, [p for p in self.past if p.at >= recent and not told(p)])
             notes = [opening, *notes] if opening else notes
         await c.start()
         return c, notes
