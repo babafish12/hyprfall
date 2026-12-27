@@ -1,0 +1,16 @@
+{
+  "id": "freefall",
+  "name": "Freefall",
+  "description": "Shows whether Freefall hears you, and what it shows you on the screen",
+  "version": "1.0.0",
+  "author": "Freefall contributors",
+  "type": "composite",
+  "capabilities": ["dankbar-widget", "daemon"],
+  "components": {
+    "widget": "./FreefallWidget.qml",
+    "daemon": "./FreefallOverlay.qml"
+  },
+  "icon": "mic",
+  "requires_dms": ">=2.2.0",
+  "permissions": ["process"]
+}
