@@ -280,7 +280,7 @@ freefall app --install                         # adds "Freefall" to your app lau
 freefall app                                   # opens the window
 ```
 
-To have it ready after every login, copy [`packaging/linux/freefall-talk.service`](packaging/linux/freefall-talk.service) to `~/.config/systemd/user/` and run `systemctl --user enable --now freefall-talk`. After that the window has a switch for it, under System. It keeps the speech model in memory, about 1.1 GB, and one waiting Claude Code, about 150 MB. If something is missing, a notification says what, and it stays off until you start it again. After anything else that ends it, it starts by itself.
+To have it ready after every login, copy [`packaging/linux/freefall-talk.service`](packaging/linux/freefall-talk.service) to `~/.config/systemd/user/` and run `systemctl --user enable --now freefall-talk`. After that the window has a switch for it, under System. It keeps the speech model in memory, about 0.8 GB, and one waiting Claude Code, about 150 MB. If something is missing, a notification says what, and it stays off until you start it again. After anything else that ends it, it starts by itself.
 
 ### Talk to it
 
@@ -765,7 +765,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - New: settings for a pause before sending or deleting, for the speed of the pointer and for the colours of the answers, and a demonstration.
 - Changed: harmless first steps run while you are still speaking.
 - Changed: answers are on the screen, so `talk_messages` is now `"problems"` by default.
-- Changed: listening for the name needs much less of the processor.
+- Changed: listening for the name takes about a tenth of the processor time while there is sound, and 0.8 instead of 1.1 GB of memory. The name is also recognised more often next to a fan, typing or music.
 - Fixed: "close Firefox" could press a key that does something else in your configuration.
 - Fixed: no screenshot was possible while a scratchpad or a named workspace was open.
 
