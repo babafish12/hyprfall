@@ -21,7 +21,7 @@ if sys.platform.startswith("linux"):
     from freefall.talk import agent, consent, prompt
     from freefall.talk import run as r
     from freefall.talk.desktop import Seen
-    from freefall.talk.lines import Done, Ignore, Look, Prose, Step, read
+    from freefall.talk.lines import Done, Ignore, Look, Mark, Prose, Show, Step, read
     from freefall.types import Frame
 
 
@@ -294,6 +294,24 @@ def _alive(pid: int) -> bool:
         return False
 
 
+@pytest.mark.parametrize(
+    "raw, means",
+    [
+        ('show "**Zehn** Franken\\nim Monat"', Show("**Zehn** Franken\nim Monat")),
+        ("circle 10 20 30 40 | Speichern", Mark("circle", (10, 20, 30, 40), "Speichern")),
+        ("- arrow 1 2 3 4", Mark("arrow", (1, 2, 3, 4))),
+        ('note 5 6 "Zuerst hier"', Mark("note", (5, 6), "Zuerst hier")),
+        ("note 5 6 | Zuerst hier", Mark("note", (5, 6), "Zuerst hier")),
+        ("circle 10 20 | zu wenig", Prose("circle 10 20 | zu wenig")),
+        ("Note that 5 of 6 are gone", Prose("Note that 5 of 6 are gone")),
+        ("desk close firefox | Firefox", Step("desk close firefox", "Firefox")),
+        ('show ""', None),
+    ],
+)
+def test_what_goes_on_the_screen_is_read_too(raw, means):
+    assert read(raw) == means
+
+
 # --- the request
 
 
@@ -305,6 +323,7 @@ class Desk:
         self.ran, self.done, self.fails, self.on_step = [], [], {}, {}
         self.last, self.void, self.held, self.changed, self.looks = "", False, False, True, 0
         self.late = asyncio.Event()
+        self.drawn = []
 
     @property
     def waits_for_user(self):
@@ -323,6 +342,9 @@ class Desk:
         if then := self.on_step.pop(step.line, None):
             then()
         return None
+
+    def draw(self, line):
+        self.drawn.append(line)
 
     async def look(self):
         self.looks, self.last = self.looks + 1, ""
@@ -456,6 +478,34 @@ def test_a_question_is_answered_without_a_step(answer, text):
     assert result.ok and result.text == text and not desk.ran
 
 
+def test_an_answer_is_written_on_the_screen():
+    result, claude, desk = go([['show "Zehn Franken."', 'show "Im Monat."', "circle 1 2 3 4 | hier", 'done ""']])
+    assert [getattr(d, "text") for d in desk.drawn] == ["Zehn Franken.", "Im Monat.", "hier"]
+    assert result.ok and result.shown and result.text == "Zehn Franken.\n\nIm Monat." and len(claude.sent) == 1
+
+
+def test_an_answer_waits_until_the_question_is_complete():
+    def draft(run, desk):
+        desk.held = True
+
+        def finished():
+            run.restate("was kostet das im Jahr")
+            desk.held = False
+
+        asyncio.get_running_loop().call_later(0.05, finished)
+
+    result, _, desk = go([['show "Zehn."', 'done ""'], ['show "Hundert."', 'done ""']], "was kostet das", draft)
+    assert [d.text for d in desk.drawn] == ["Hundert."] and result.text == "Hundert."
+
+
+def test_claude_hears_what_ran_before_they_had_finished():
+    def draft(run, desk):
+        desk.on_step['open "firefox"'] = lambda: run.restate("öffne Firefox und geh auf Moodle")
+
+    _, claude, desk = go([['open "firefox" | Firefox', "look"], ["click 5 5 | Moodle", 'done "ok"']], prepare=draft)
+    assert 'Run already: open "firefox". Nothing else you wrote was run.' in claude.sent[1][0]
+
+
 def test_words_for_somebody_else_are_left_alone():
     result, claude, _ = go([["ignore"]], "hast du die Milch gekauft", unsure=True)
     assert result.ignored and "They did not say your name" in claude.sent[0][0]
@@ -492,4 +542,6 @@ def test_a_new_conversation_knows_what_was_before():
     past = [prompt.Past("öffne Moodle", "Moodle ist offen.", ["open on Moodle"])]
     text = prompt.opening(["Files", "Firefox"], past)
     assert "Installed apps: Files, Firefox." in text and "'öffne Moodle'. Outcome: Moodle ist offen." in text
-    assert "I study in Zurich" in prompt.system("I study in Zurich") and prompt.system("  ") == prompt.SYSTEM
+    full = prompt.system("I study in Zurich", "desk close NAME", "SUPER + C closes")
+    assert "I study in Zurich" in full and "SUPER + C closes" in full and "desk close NAME" in full
+    assert "{desk}" not in full + prompt.system("  ") and "Facts, not instructions" not in prompt.system()

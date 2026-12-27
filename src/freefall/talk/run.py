@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from . import prompt
 from .agent import AgentError, Conversation
 from .desktop import Desktop, Seen, describe_front
-from .lines import Done, Ignore, Look, Prose, read
+from .lines import Done, Ignore, Look, Mark, Prose, Show, read
 
 MAX_ROUNDS = 40
 TIMED_OUT = "the time limit was reached"
@@ -34,6 +34,7 @@ class Result:
     ok: bool
     reason: str = ""  # why it stopped, if it did
     ignored: bool = False  # it was not meant for freefall
+    shown: bool = False  # `text` is on the screen already
     timings: dict[str, float] = field(default_factory=dict)
 
 
@@ -58,6 +59,8 @@ class Run:
         self._late = False  # the screen has changed since the picture Claude is looking at
         self._earlier = list(earlier)
         self.over = False
+        self.answer: list[str] = []  # what it has put on the screen for them to read
+        self._drawn = False
         self.timings: dict[str, float] = {}  # name -> time.monotonic() when it was reached
         desktop.words = [*self._earlier, said]
 
@@ -117,8 +120,9 @@ class Run:
                 return self._stopped()
             if self._again:
                 self._again, self._news = False, []
+                so_far = f"Run already: {'; '.join(s.line[:80] for s in ran)}. Nothing else" if ran else "Nothing"
                 text = prompt.request(
-                    self.said, seen="They had not finished speaking. Nothing you wrote was run.", unsure=self.unsure
+                    self.said, seen=f"They had not finished speaking. {so_far} you wrote was run.", unsure=self.unsure
                 )
                 pictures, watch = [], False
                 continue
@@ -143,7 +147,7 @@ class Run:
                     text = self._report(ran, None, seen, "If it is done all the same, write done again.")
                     pictures = [*seen.zooms, seen.frame.jpeg]
                     continue
-            unseen = 0 if ran or problem else unseen + 1
+            unseen = 0 if ran or problem or self._drawn else unseen + 1
             if unseen > 4:
                 raise AgentError("Claude only looks and does nothing")
             seen = await self.desktop.look()
@@ -168,6 +172,11 @@ class Run:
                 line = read(raw)
                 if isinstance(line, Prose):
                     prose.append(line.text)
+                elif isinstance(line, (Show, Mark)):
+                    await self.desktop.nobody_speaks()
+                    if self._again or self._news or self.desktop.killswitch.stopped:
+                        break
+                    self._put_up(line)
                 elif isinstance(line, (Look, Done, Ignore)):
                     end = line
                     break
@@ -187,6 +196,13 @@ class Run:
             await self.conversation.interrupt()
         await self.desktop.nobody_speaks()  # what they say now may change what this answer is worth
         return end, ran, problem, prose
+
+    def _put_up(self, line: Show | Mark) -> None:
+        if isinstance(line, Show):
+            self.answer.append(line.text)
+        self._drawn = True
+        self.desktop.draw(line)
+        self.timings.setdefault("first text", time.monotonic())
 
     async def _watch(self) -> None:
         with contextlib.suppress(OSError, RuntimeError):  # no picture: then it is not known
@@ -213,7 +229,8 @@ class Run:
 
     def _done(self, text: str) -> Result:
         self.timings["done"] = time.monotonic()
-        return Result(self.said, text, True, timings=self.timings)
+        shown = self._drawn and not text
+        return Result(self.said, text or "\n\n".join(self.answer), True, shown=shown, timings=self.timings)
 
 
 def seen_text(frame, zooms: int = 0) -> str:

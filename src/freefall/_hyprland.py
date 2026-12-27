@@ -107,9 +107,11 @@ def windows() -> list[dict]:
 
 
 def layers() -> set[str]:
-    """The desktop's own surfaces, by address: bar, launcher, popups."""
+    """The desktop's own surfaces, by address: bar, launcher, popups. Not
+    freefall's text and drawings."""
     levels = [level for monitor in query("layers").values() for level in monitor.get("levels", {}).values()]
-    return {surface["address"] for level in levels for surface in level}
+    surfaces = [surface for level in levels for surface in level]
+    return {s["address"] for s in surfaces if not str(s.get("namespace") or "").startswith("freefall")}
 
 
 def visible_windows(all_monitors: list[dict] | None = None) -> list[dict]:

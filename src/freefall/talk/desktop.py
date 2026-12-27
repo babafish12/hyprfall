@@ -35,13 +35,15 @@ from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from ..types import DisplayGeometry, Frame
 from . import consent
-from .lines import VERBS, Step
+from .lines import VERBS, Mark, Show, Step
 
 TOOK_OVER = "the user took over with the mouse or keyboard"
 ESCAPE = "the user pressed Esc"
 KEY_ESCAPE = 53  # as interrupt_linux.py passes it on
 MAX_ON_CHARS = 200
 JPEG_QUALITY = 75
+# Steps that do no harm if the sentence goes on differently from what it seemed.
+_EARLY = re.compile(r"(?i)open\b|desk (?:workspace|focus)\b")
 SETTLE_FIRST_S = 0.1
 SETTLE_POLL_S = 0.07
 # How long a step may take until something shows, and how long the screen has
@@ -209,6 +211,9 @@ class Desktop:
         confirm: Confirm,
         clear: Callable[[], None] = lambda: None,  # take freefall's own note off the screen
         working: Callable[[], None] = lambda: None,  # it may be up again: nothing is looked at now
+        hide: Callable[[], Awaitable[None]] | None = None,  # freefall's text and drawings, before a picture or a click
+        draw: Callable[[str, tuple[float, ...], str], None] = lambda kind, at, text: None,  # in the monitor's own pixels
+        desk: Callable[[str], Awaitable] | None = None,  # tell the window manager; .problem, .what
         trace: Callable[[str], None] = lambda line: None,  # what runs, for whoever is watching
         max_edge: int = 1280,
         gate: SafetyGate | None = None,
@@ -234,6 +239,8 @@ class Desktop:
         self.asks = asks or {}
         self._confirm = confirm
         self._clear, self._working = clear, working
+        self._hide, self._draw, self._desk = hide, draw, desk
+        self.early = False  # what does no harm may run while they are still speaking
         self._trace = trace
         self.asking = False  # a question to the user is open
         self._lost = ""  # why a yes could not be acted on
@@ -295,7 +302,7 @@ class Desktop:
     def waits_for_user(self) -> bool:
         return self.asking or self._held or self._touched
 
-    async def _hands_off(self, step: bool = True) -> str | None:
+    async def _hands_off(self, step: bool = True, early: bool = False) -> str | None:
         """Wait until the user's hands are still and nobody speaks. A key they
         keep holding would turn everything typed into shortcuts. Why the step
         must not run after all, or None."""
@@ -303,7 +310,7 @@ class Desktop:
         while not self.killswitch.stopped and not (step and self.void):
             quiet = HANDS_OFF_S if self._touched else QUIET_S
             busy = monitor is not None and (monitor.idle_for() < quiet or modifiers_down(monitor))
-            if not busy and not self._held:
+            if not busy and (not self._held or early):
                 break
             if time.monotonic() > deadline and not self._held:
                 self.stop(TOOK_OVER)
@@ -415,6 +422,8 @@ class Desktop:
         return thumbnail(image.crop((0, top, image.width, image.height)))
 
     async def _grab(self) -> Image.Image:
+        if self._hide is not None:
+            await self._hide()
         return await asyncio.to_thread(self.screen.grab, self.display, self.max_edge)
 
     def _blank(self, image: Image.Image) -> bool:
@@ -442,6 +451,8 @@ class Desktop:
 
     async def _zoom(self, cmd: Command) -> bytes:
         """`inspect X Y W H`: that part of the screen in full resolution."""
+        if self._hide is not None:
+            await self._hide()
         a, frame = cmd.args, self.frame
         edge = int(max(self.display.width_pt, self.display.height_pt) * self.display.scale)
         full = await asyncio.to_thread(self.screen.grab, self.display, edge)
@@ -456,7 +467,8 @@ class Desktop:
         """Run one step. None when it went through, else why it did not."""
         if self.killswitch.stopped:
             return "stopped"
-        problem = await self._hands_off() or await self._step(step)
+        early = self.early and self._held and _EARLY.match(step.line.strip()) is not None
+        problem = await self._hands_off(early=early) or await self._step(step)
         if problem is not None:
             self.last = self.last or "failed"  # nothing new to wait for
         if self.killswitch.stopped:
@@ -467,6 +479,10 @@ class Desktop:
 
     async def _step(self, step: Step) -> str | None:
         frame = self.frame
+        if step.line.lower().startswith("desk "):
+            return await self._tell_desk(step.line[5:].strip())
+        if self._hide is not None:
+            await self._hide()
         cmd = parse_line(linux_line(step.line), width=frame.width, height=frame.height)
         if cmd is None:
             return "not a command"
@@ -506,6 +522,35 @@ class Desktop:
             if cmd.verb not in ("move", "wait", "release", "open"):
                 self.last = cmd.verb
         return problem
+
+    async def _tell_desk(self, what: str) -> str | None:
+        if self._desk is None:
+            return "`desk` does not exist here"
+        outcome = await self._desk(what)
+        self._window = _front()
+        if outcome.problem is None:
+            self.done.append(outcome.what or f"desk {what}")
+            self.last = "desk"
+            self._follow()
+        return outcome.problem
+
+    def _follow(self) -> None:
+        """Another monitor may have the focus now."""
+        try:
+            window = hypr.active_window()
+        except hypr.HyprlandError:
+            return
+        if window is not None and (found := self._where(window)) is not None and found[0] != self.display:
+            (self.display, self.max_edge), self._elsewhere = found, True
+
+    def draw(self, line: Show | Mark) -> None:
+        """Put an answer or a mark on the screen. Claude gives it in pixels
+        of its picture."""
+        if isinstance(line, Show):
+            self._draw("show", (), line.text)
+        elif not self._elsewhere:  # else its numbers are for another monitor
+            k = self.display.width_pt / self.frame.width
+            self._draw(line.kind, tuple(v * k for v in line.at), line.text)
 
     async def _carry_out(self, cmd: Command, frame: Frame) -> str | None:
         if cmd.verb == "open":

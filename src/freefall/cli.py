@@ -1589,6 +1589,9 @@ def build_parser() -> argparse.ArgumentParser:
     window = sub.add_parser("app", help="settings and history of `freefall talk` in a window (Hyprland, GTK)")
     window.add_argument("--install", action="store_true", help="add it to the app launcher, then exit")
     window.set_defaults(func=cmd_app)
+    in_bar = sub.add_parser("bar", help="show in the top bar whether `freefall talk` hears you (DankMaterialShell)")
+    in_bar.add_argument("action", choices=["install", "remove", "status"])
+    in_bar.set_defaults(func=cmd_bar)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
@@ -1944,6 +1947,24 @@ def cmd_speech_model(args):
         print(f"error {exc}", flush=True)
         return 1
     print("ready", flush=True)
+    return 0
+
+
+def cmd_bar(args) -> int:
+    """The symbol in the top bar and the text on the screen: a plugin for the
+    desktop's own shell."""
+    from .talk import bar
+
+    try:
+        if args.action != "status":
+            bar.install() if args.action == "install" else bar.remove()
+        if not bar.available():
+            print("DankMaterialShell is not on this computer.")
+        else:
+            print("It is in the bar." if bar.installed() else "It is not in the bar.")
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

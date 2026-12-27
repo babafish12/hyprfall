@@ -1,9 +1,10 @@
-"""The line between the settings window and the running `freefall talk`.
+"""The line between the running `freefall talk` and what shows it: the settings
+window, the symbol in the top bar and the text on the screen.
 
 A Unix socket in the user's runtime folder, for this user only. One JSON
-object per line in both directions. The window asks for the state and gets
-every change of it; it sets settings and can write a request instead of
-saying it.
+object per line in both directions. The window and the bar ask for the state and
+get every change of it; they set settings and can write a request instead of
+saying it. One of them, `overlay`, draws what overlay.py sends it.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from pathlib import Path
 
 LINE_LIMIT = 1 << 20
 LEVEL_S = 0.1
-SLOW = {"learn", "download"}
+SLOW = {"learn", "download", "bar"}
+FROM_OVERLAY = {"hidden", "dismissed", "typing"}
 
 
 def socket_path(env: dict[str, str] | None = None) -> Path:
@@ -29,6 +31,8 @@ class Control:
         self.path = path or socket_path()
         self._server: asyncio.Server | None = None
         self._watching: set[asyncio.StreamWriter] = set()
+        self._bars: dict[asyncio.StreamWriter, dict] = {}  # the bar on each monitor, and what it was told last
+        self._overlay: asyncio.StreamWriter | None = None
         self._levels: set[asyncio.StreamWriter] = set()
         self._metering: asyncio.Task | None = None
         self._slow: set[asyncio.Task] = set()  # answers that take a while
@@ -46,14 +50,29 @@ class Control:
             task.cancel()
         if self._server is not None:
             self._server.close()
-            for writer in list(self._watching):
+            for writer in [*self._watching, *self._bars, *([self._overlay] if self._overlay else [])]:
                 writer.close()
             self.path.unlink(missing_ok=True)
 
     # --- to the window
 
+    @property
+    def in_bar(self) -> bool:
+        """Whether a bar shows the state, so that nothing else has to."""
+        return bool(self._bars)
+
+    def to_overlay(self, message: dict) -> None:
+        if self._overlay is not None:
+            self._put(self._overlay, {"overlay": message})
+
     def changed(self) -> None:
         """Send the state soon; several changes at once go out as one."""
+        if self._bars:  # at once: it has to show that somebody is heard while they still speak
+            brief = self._talk.brief()
+            for writer, last in list(self._bars.items()):
+                if last != brief:
+                    self._bars[writer] = brief
+                    self._put(writer, {"state": brief})
         if self._watching and not self._pending:
             self._pending = True
             asyncio.get_running_loop().call_later(0.02, self._send_state)
@@ -67,10 +86,17 @@ class Control:
 
     def _put(self, writer: asyncio.StreamWriter, message: dict) -> None:
         if writer.is_closing():
-            self._watching.discard(writer)
-            self._levels.discard(writer)
+            self._gone(writer)
             return
         writer.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+
+    def _gone(self, writer: asyncio.StreamWriter) -> None:
+        self._watching.discard(writer)
+        self._levels.discard(writer)
+        self._bars.pop(writer, None)
+        if self._overlay is writer:
+            self._overlay = None
+            self._talk.overlay.detach()
 
     async def _meter(self) -> None:
         while self._levels:
@@ -96,8 +122,7 @@ class Control:
         except (OSError, ValueError, asyncio.LimitOverrunError):
             pass
         finally:
-            self._watching.discard(writer)
-            self._levels.discard(writer)
+            self._gone(writer)
             writer.close()
 
     async def _reply(self, message: dict, writer: asyncio.StreamWriter) -> None:
@@ -109,6 +134,31 @@ class Control:
 
     async def _do(self, message: dict, writer: asyncio.StreamWriter) -> dict:
         talk, what = self._talk, message["do"]
+        if what == "watch" and message.get("brief"):
+            self._bars[writer] = talk.brief()
+            return {"state": self._bars[writer]}
+        if what == "overlay":  # a new one takes over from one that hangs
+            self._overlay = writer
+            talk.overlay.attach()
+            return {}
+        if what in FROM_OVERLAY:
+            if writer is self._overlay:
+                talk.overlay.received(message)
+            return {}
+        if what == "mute":
+            talk.mute(bool(message["on"]))
+            return {}
+        if what == "input":
+            talk.type_in()
+            return {}
+        if what == "reset":
+            await talk.reset()
+            return {}
+        if what == "demo":
+            talk.demo()
+            return {}
+        if what == "bar":
+            return await talk.bar(str(message["action"]))
         if what == "watch":
             self._watching.add(writer)
             return {"state": talk.state()}
