@@ -1108,6 +1108,8 @@ class Talk:
             return "starting"
         if self.muted:
             return "muted"
+        if self.cfg.talk_always_listen and self._mic[0] == "off":
+            return "starting"  # it is only just being switched on
         if self.cfg.talk_always_listen and (not self._streaming or self._trouble()):
             return "deaf"
         return "ready"
