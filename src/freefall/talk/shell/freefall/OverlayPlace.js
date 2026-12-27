@@ -328,24 +328,37 @@ function bubble(spot, radius) {
 
 // --- the answer
 
-// The corner in which the card covers least of what is marked: top right if it
-// can be. It goes by the full height it may grow to as well, and stays where it
-// is as long as that is no worse. `free` is the part of the screen without bars.
-function corner(size, tallest, free, keep, before) {
-    const right = free.x + free.w - size.w, bottom = free.y + free.h;
-    const spots = [["top", right], ["top", free.x], ["bottom", right], ["bottom", free.x], ["top", free.x + (free.w - size.w) / 2]];
+// Where the card stands: {side, y, up, x}. As far up on the right as it covers
+// nothing of `keep`, on the left if it has more room there. `most` is how tall
+// it may still become, `free` the part of the screen without bars. Whoever
+// reads it does not want it to move: it stays where it was (`before`) unless
+// it would now be in the way.
+function stand(size, most, free, keep, before) {
+    const bottom = free.y + free.h, gap = 12;
+    const at = (spot, h) => {
+        const x = spot.side === "right" ? free.x + free.w - size.w : free.x;
+        return { "x": x, "y": spot.up ? bottom - h : spot.y, "w": size.w, "h": h };
+    };
+    const covers = (spot, h) => keep.filter(r => overlap(at(spot, h), r) > 0);
+    const placed = spot => Object.assign({}, spot, { "x": at(spot, size.h).x, "y": at(spot, size.h).y });
+    if (before && covers(before, size.h).length === 0 && at(before, size.h).y >= free.y && at(before, size.h).y + size.h <= bottom)
+        return placed(before);
     let best = null, least = Infinity;
-    spots.forEach((spot, i) => {
-        const at = h => ({ "x": spot[1], "y": spot[0] === "top" ? free.y : bottom - h, "w": size.w, "h": h });
-        let cost = i * 5 - (i === before ? 12 : 0);
-        for (const r of keep) {
-            cost += overlap(at(size.h), r) > 0 ? 300 + overlap(at(size.h), r) / 20 : 0;
-            cost += overlap(at(tallest), r) > 0 ? 40 : 0;
+    for (const side of ["right", "left"]) {
+        const column = keep.filter(r => overlap({ "x": at({ "side": side }, 0).x, "y": free.y, "w": size.w, "h": free.h }, r) > 0);
+        const tops = [free.y].concat(column.map(r => Math.ceil(r.y + r.h + gap))).filter(y => y >= free.y && y + size.h <= bottom);
+        for (const spot of tops.map(y => ({ "side": side, "y": y, "up": false })).concat({ "side": side, "y": 0, "up": true })) {
+            const y = at(spot, size.h).y;
+            let cost = (y - free.y) * 0.05 + (side === "left" ? 25 : 0) + (spot.up ? 5 : 0);
+            for (const r of covers(spot, size.h))
+                cost += 300 + overlap(at(spot, size.h), r) / 20;
+            if (covers(spot, most).length > 0 || !spot.up && y + most > bottom)
+                cost += 40; // it would have to move later
+            if (cost < least) {
+                least = cost;
+                best = spot;
+            }
         }
-        if (cost < least) {
-            least = cost;
-            best = { "corner": i, "x": spot[1], "y": at(size.h).y, "up": spot[0] === "bottom" };
-        }
-    });
-    return best;
+    }
+    return placed(best);
 }

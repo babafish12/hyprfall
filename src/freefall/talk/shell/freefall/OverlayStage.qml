@@ -26,9 +26,10 @@ PanelWindow {
 
     readonly property bool _blank: hidden || !content
     readonly property var _card: content?.card ?? null
+    // Not the size of the window, which it only gets once it is on the screen.
     readonly property var _area: ({
-            "w": width,
-            "h": height
+            "w": screen?.width ?? width,
+            "h": screen?.height ?? height
         })
 
     // The colours they have picked, else those of the theme. With only one of
@@ -40,6 +41,13 @@ PanelWindow {
         if (content?.style?.background)
             return 0.3 * _paper.r + 0.59 * _paper.g + 0.11 * _paper.b > 0.55 ? "#17171c" : "#f7f7fa";
         return Theme.surfaceText;
+    }
+    // That of the theme, as far as it can be read on this paper.
+    readonly property color _accent: {
+        const light = c => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b, c = Theme.primary, k = 0.45;
+        if (Math.abs(light(c) - light(_paper)) > 0.4)
+            return c;
+        return Qt.rgba(c.r * k + _ink.r * (1 - k), c.g * k + _ink.g * (1 - k), c.b * k + _ink.b * (1 - k), 1);
     }
     readonly property color _pen: "#ff2d55"
 
@@ -53,7 +61,7 @@ PanelWindow {
         bottom: true
     }
     mask: Region {
-        item: root._blank || !root._card ? null : card
+        item: root._blank || !root._card || !root._place ? null : card
     }
 
     WlrLayershell.layer: WlrLayer.Overlay
@@ -228,15 +236,13 @@ PanelWindow {
     // --- the card
 
     readonly property var _bars: Hyprland.monitorFor(screen)?.lastIpcObject?.reserved ?? [0, Theme.barHeight, 0, 0]
-    property var _place: ({
-            "corner": 0,
-            "x": 0,
-            "y": 0
-        })
-    on_BarsChanged: Qt.callLater(_arrange)
-    onContentChanged: {
-        if (content === null)
-            _place.corner = 0;
+    property var _place: null // where the card stands, for as long as it is the same answer
+    readonly property string _asked: _card ? _card.title : ""
+    on_AskedChanged: _place = null
+    readonly property string _around: JSON.stringify([_area, _bars])
+    on_AroundChanged: {
+        _place = null;
+        Qt.callLater(_arrange);
     }
 
     // The card goes where it covers nothing that is marked.
@@ -247,32 +253,33 @@ PanelWindow {
         const free = {
             "x": _bars[0] + gap,
             "y": _bars[1] + gap,
-            "w": width - _bars[0] - _bars[2] - 2 * gap,
-            "h": height - _bars[1] - _bars[3] - 2 * gap
+            "w": _area.w - _bars[0] - _bars[2] - 2 * gap,
+            "h": _area.h - _bars[1] - _bars[3] - 2 * gap
         };
         const size = {
             "w": card.width,
             "h": card.height
         };
-        _place = Place.corner(size, card.tallest, free, keep, _place.corner);
+        _place = _card ? Place.stand(size, _card.more ? card.tallest : card.height, free, keep, _place) : null;
     }
 
     Item {
         anchors.fill: parent
-        visible: !root._blank && root._card !== null
+        visible: !root._blank && root._card !== null && root._place !== null
 
         OverlayCard {
             id: card
 
-            x: Math.round(root._place.x)
-            y: Math.round(root._place.y)
-            widest: Math.min(640, Math.max(480, Theme.fontSizeMedium * 36), root.width - 2 * Theme.spacingM)
-            tallest: Math.round(root.height * 0.6)
+            x: Math.round(root._place?.x ?? 0)
+            y: Math.round(root._place?.y ?? 0)
+            widest: Math.min(640, Math.max(480, Theme.fontSizeMedium * 36), root._area.w - 2 * Theme.spacingM)
+            tallest: Math.round(root._area.h * 0.6)
             title: root._card?.title ?? ""
             text: root._card?.text ?? ""
             more: root._card?.more ?? false
             paper: root._paper
             ink: root._ink
+            accent: root._accent
             onClosed: root.dismissed()
             onWidthChanged: root._settle()
             onHeightChanged: root._settle()

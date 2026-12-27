@@ -51,9 +51,34 @@ Item {
         edit.text = "";
     }
 
+    // At first the keyboard may still belong to something that is closing, and
+    // the window asks for it again. Whatever takes it later, like the launcher,
+    // they have opened themselves.
+    property bool moving: false // to another monitor, because this one is gone
+    property bool had: false // the keyboard, since they began to write
+    readonly property bool waiting: _missed && fresh.running
+    readonly property bool _missed: typing && !edit.activeFocus && !moving
+
     onTypingChanged: {
+        had = edit.activeFocus;
+        fresh.running = typing;
         if (typing)
             edit.forceActiveFocus();
+    }
+    onMovingChanged: {
+        if (typing)
+            fresh.restart();
+    }
+
+    Timer {
+        id: fresh
+        interval: 600
+    }
+
+    Timer {
+        interval: 100
+        running: root._missed && !fresh.running
+        onTriggered: root.typing = false
     }
 
     function _send() {
@@ -123,6 +148,10 @@ Item {
             readOnly: !root.typing
             activeFocusOnPress: false
             cursorVisible: root.typing && activeFocus
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    root.had = true;
+            }
             onCursorRectangleChanged: {
                 const top = cursorRectangle.y, bottom = top + cursorRectangle.height;
                 field.contentY = Math.max(0, Math.min(top, Math.max(field.contentY, bottom - field.height)));
