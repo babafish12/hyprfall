@@ -757,7 +757,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **27 Dec 2026: 0.6.1** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
 
-- Changed: before a small circle, box or arrow is drawn, Claude looks at the enlarged place again. On made-up calendars, tables, lists and toolbars 54 of 54 marks were on the target, 42 without that look. Such a mark comes about 0.8 seconds later.
+- Changed: before a small circle, box or arrow is drawn, Claude looks at the enlarged place again. In two runs on made-up calendars, tables, lists and toolbars 107 of 108 marks were on the target, 78 without that look. Such a mark comes 0.8 to 1.6 seconds later.
 
 **27 Dec 2026: 0.6.0** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
 
