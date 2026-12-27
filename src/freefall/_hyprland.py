@@ -9,15 +9,19 @@ Standard library only: capture, input and focus on Linux all start here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import socket
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, AsyncIterator, Mapping
 
 TIMEOUT_S = 2.0
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{1,16}\Z")
+# What Hyprland puts in front of the reason: how bad it is, and a place in no file of the user's.
+_WHERE = re.compile(r"^(?:(?:error|warning|info): )?(?:=?\[[^\]]*\]:-?\d+: )?")
 
 
 class HyprlandError(RuntimeError):
@@ -70,7 +74,44 @@ def lua(code: str) -> None:
     lasts until the config is reloaded and never touches the user's file."""
     reply = request(f"eval {code}").strip()
     if reply != "ok":
-        raise HyprlandError(f"Hyprland refused the command: {reply[:300]}")
+        raise HyprlandError(f"Hyprland refused the command: {_WHERE.sub('', reply)[:300]}")
+
+
+def dispatch(*actions: str) -> None:
+    """Run actions of `hl.dsp`, written as in the user's config and without
+    the `hl.dsp.` in front: `window.close()`."""
+    lua(" ".join(f"hl.dispatch(hl.dsp.{action})" for action in actions))
+
+
+def value(expression: str) -> str:
+    """What a piece of Lua amounts to in the compositor's config state, as text."""
+    reply = request(f"repl {expression}")
+    if reply.startswith("error:"):
+        raise HyprlandError(f"Hyprland refused the command: {_WHERE.sub('', reply.strip())[:300]}")
+    return reply.removesuffix("\n")
+
+
+@asynccontextmanager
+async def events() -> AsyncIterator[AsyncIterator[tuple[str, str]]]:
+    """What the compositor reports, as (name, data), until it ends. Whoever
+    waits for the effect of a command enters this before giving it."""
+    folder = instance_dir()
+    if folder is None:
+        raise HyprlandError("no running Hyprland session found (HYPRLAND_INSTANCE_SIGNATURE)")
+    try:
+        reader, writer = await asyncio.open_unix_connection(str(folder / ".socket2.sock"))
+    except OSError as exc:
+        raise HyprlandError(f"Hyprland did not answer: {exc}") from None
+
+    async def read() -> AsyncIterator[tuple[str, str]]:
+        while line := await reader.readline():
+            name, _, data = line.decode("utf-8", "replace").rstrip("\n").partition(">>")
+            yield name, data
+
+    try:
+        yield read()
+    finally:
+        writer.close()
 
 
 def lua_string(text: str) -> str:
@@ -80,6 +121,23 @@ def lua_string(text: str) -> str:
         ch = chr(byte)
         out.append(ch if 0x20 <= byte < 0x7F and ch not in '"\\' else f"\\{byte:03d}")
     return '"' + "".join(out) + '"'
+
+
+def config_file() -> Path | None:
+    """The config that Hyprland has read."""
+    folder = instance_dir()
+    try:
+        pid = (folder / "hyprland.lock").read_text().split()[0] if folder is not None else ""
+        words = Path(f"/proc/{int(pid)}/cmdline").read_text().split("\0")
+    except (OSError, ValueError, IndexError):
+        words = []
+    given = [word for flag, word in zip(words, words[1:]) if flag in ("-c", "--config")]
+    try:  # `require` looks next to the config first
+        beside = [value("package.path").split("/?", 1)[0] + "/hyprland.lua"]
+    except HyprlandError:
+        beside = []
+    usual = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr/hyprland.lua"
+    return next((path for path in map(Path, [*given, *beside, usual]) if path.is_file()), None)
 
 
 def monitors() -> list[dict]:
@@ -114,16 +172,25 @@ def layers() -> set[str]:
     return {s["address"] for s in surfaces if not str(s.get("namespace") or "").startswith("freefall")}
 
 
+def workspace_key(workspace: Mapping[str, Any] | None) -> str:
+    """What tells one workspace from another: its number, and its name for
+    those that have none (scratchpads and workspaces with a name)."""
+    ws = workspace or {}
+    return str(ws.get("id") or ws.get("name") or "")
+
+
+def shown_workspaces(all_monitors: list[dict] | None = None) -> set[str]:
+    """The workspaces on the monitors right now, open scratchpads included."""
+    screens = monitors() if all_monitors is None else all_monitors
+    shown = {workspace_key(m.get(k)) for m in screens for k in ("activeWorkspace", "specialWorkspace")}
+    return shown - {""}
+
+
 def visible_windows(all_monitors: list[dict] | None = None) -> list[dict]:
     """Windows on a workspace that a monitor shows right now, special
     workspaces (scratchpads) included, and pinned windows."""
-    shown: set[int] = set()
-    for m in monitors() if all_monitors is None else all_monitors:
-        for key in ("activeWorkspace", "specialWorkspace"):
-            ws = m.get(key) or {}
-            if ws.get("name"):
-                shown.add(int(ws["id"]))
-    return [w for w in windows() if w.get("pinned") or int((w.get("workspace") or {}).get("id", 0)) in shown]
+    shown = shown_workspaces(all_monitors)
+    return [w for w in windows() if w.get("pinned") or workspace_key(w.get("workspace")) in shown]
 
 
 def active_window() -> dict | None:

@@ -1,8 +1,9 @@
 """Requests so plain that nobody has to think about them.
 
-"Öffne Firefox", "scroll runter", "neuer Tab": when the whole sentence is one
-of these, it runs at once and without Claude. Anything more than that ("öffne
-Firefox und …") goes to Claude, which knows from the next message what ran.
+"Öffne Firefox", "scroll runter", "schliess das Fenster": when the whole
+sentence is one of these, it runs at once and without Claude. Anything more
+than that ("öffne Firefox und …") goes to Claude, which knows from the next
+message what ran.
 """
 
 from __future__ import annotations
@@ -15,11 +16,10 @@ from dataclasses import dataclass
 from .. import _hyprland as hypr
 from ..act.open_linux import LINK, find_app, folder_of, installed_apps
 from .lines import Step
+from .open_windows import KINDS, Desktop
+from .quick_desk import desk_line
 
-BROWSERS = re.compile(
-    r"(?i)firefox|librewolf|waterfox|floorp|zen|chrom|brave|vivaldi|opera|edge|helium|epiphany|qutebrowser|falkon|browser"
-)
-TERMINALS = re.compile(r"(?i)term|kitty|alacritty|foot|konsole|ghostty|\bst\b")
+BROWSERS, TERMINALS = KINDS["browser"], KINDS["terminal"]
 _POLITE = re.compile(
     r"\b(?:bitte|mal|doch|jetzt|gerade|schnell|kurz|für mich|please|now|quickly|just|kannst du|könntest du|"
     r"can you|could you)\b"
@@ -76,11 +76,16 @@ _OPEN = tuple(re.compile(rf"{p}\Z") for p in _OPEN)
 
 @dataclass(frozen=True)
 class Quick:
+    """One of the three."""
+
     step: Step | None = None
     program: tuple[str, ...] = ()
+    desk: str = ""  # for desk.run
 
     @property
     def what(self) -> str:
+        if self.desk:
+            return f"desk {self.desk}"
         return self.step.line if self.step else " ".join(self.program)
 
 
@@ -99,6 +104,8 @@ def quick(said: str) -> Quick | None:
             return _fits(where, what)
     if _AND.search(text):
         return None
+    if line := _desk_line(text):
+        return Quick(desk=line)
     for pattern in _OPEN:
         if (match := pattern.match(text)) and (name := _openable(match["what"].strip())):
             return Quick(Step(f'open "{name}"', name))
@@ -113,6 +120,13 @@ def _fits(where: str, what: str) -> Quick | None:
     if where == "browser" and not BROWSERS.search(front) or where == "text" and TERMINALS.search(front):
         return None
     return Quick(Step(what, "page"))
+
+
+def _desk_line(text: str) -> str:
+    try:
+        return desk_line(text, lambda: Desktop(installed_apps()))
+    except hypr.HyprlandError:
+        return ""
 
 
 def _front_class() -> str:
