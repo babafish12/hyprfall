@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import time
 from dataclasses import dataclass, field
+from typing import Callable
 
 from . import prompt
 from .agent import AgentError, Conversation
@@ -50,6 +51,7 @@ class Run:
         unsure: bool = False,  # said without the name
         max_seconds: float = 300.0,
         earlier: list[str] = (),  # what they said before that this refers to
+        meant: Callable[[], None] = lambda: None,  # called when Claude answers, so the words are for it
     ):
         self.said, self.unsure = said, unsure
         self.conversation, self.desktop = conversation, desktop
@@ -58,10 +60,11 @@ class Run:
         self._news: list[tuple[str, bool]] = []  # what they have said since, and whether it may be for somebody else
         self._again = False
         self._late = False  # the screen has changed since the picture Claude is looking at
-        self._earlier = list(earlier)
+        self._earlier, self._meant = list(earlier), meant
         self.over = False
         self.answer: list[str] = []  # what it has put on the screen for them to read
         self._drawn = False
+        self._ended: str | None = None
         self._aims: list[Mark] = []  # small marks whose place is checked before they are drawn
         self.timings: dict[str, float] = {}  # name -> time.monotonic() when it was reached
         desktop.words = [*self._earlier, said]
@@ -101,7 +104,7 @@ class Run:
                     await asyncio.wait([working], timeout=0.4)  # let go of what is held down
                     break
             if kill.stopped:
-                return self._stopped()
+                return self._stopped() if self._ended is None or self._news else self._done(self._ended)
             return working.result()
         finally:
             self.over = True
@@ -119,6 +122,9 @@ class Run:
         for _ in range(MAX_ROUNDS):
             end, ran, problem, prose = await self._answer(text, pictures, watch)
             if self._aims and not self._again and not self.desktop.killswitch.stopped:
+                if isinstance(end, Done) and problem is None and not self._news:
+                    if checked or self.desktop.last not in CHECKED_AFTER:
+                        self._ended = end.text  # only the marks are left: a stop ends the look, not the request
                 await self._aim()
             self._aims = []
             if self.desktop.killswitch.stopped:
@@ -175,6 +181,8 @@ class Run:
                     break
                 self.timings.setdefault("first line", time.monotonic())
                 line = read(raw)
+                if line is not None and not isinstance(line, (Ignore, Prose)):
+                    self._meant()
                 if isinstance(line, Prose):
                     prose.append(line.text)
                 elif isinstance(line, (Show, Mark)):
@@ -216,13 +224,17 @@ class Run:
         """Claude reads small print well, but can point a row or a column
         beside it. So it looks at the enlarged part around every small mark
         before that is drawn. What it cannot find there stays where it was."""
-        left, placed = list(enumerate(self._aims)), dict(enumerate(self._aims))
-        with contextlib.suppress(TimeoutError):
+        left, placed, cut = list(enumerate(self._aims)), dict(enumerate(self._aims)), not self._news
+        with contextlib.suppress(TimeoutError, AgentError):
             async with asyncio.timeout(AIM_S):
                 for wide in (1.0, 2.5):
-                    if left := await self._closer(left, placed, wide):
-                        continue
-                    break
+                    if not left or self._news:
+                        break
+                    left = await self._closer(left, placed, wide)
+                cut = cut and bool(self._news)
+        if cut:  # it was left before its last line
+            await self.conversation.interrupt()
+        await self.desktop.nobody_speaks()
         if self._again or self.desktop.killswitch.stopped:
             return
         for mark in placed.values():
@@ -231,27 +243,29 @@ class Run:
 
     async def _closer(self, marks: list[tuple[int, Mark]], placed: dict[int, Mark], wide: float) -> list:
         """One such look. The marks whose target was not to be seen."""
-        parts = [self.desktop.closer(mark, wide) for _, mark in marks]
-        found = []
+        looks = [(number, mark, self.desktop.closer(mark, wide)) for number, mark in marks]
+        looks = [look for look in looks if look[2] is not None]  # on another monitor by now
+        if not looks:
+            return []
+        marks, parts = [look[:2] for look in looks], [look[2] for look in looks]
+        n, missing = 0, []
         text = prompt.aim([(m.kind, m.text, p.width, p.height) for (_, m), p in zip(marks, parts, strict=True)])
         async with contextlib.aclosing(self.conversation.ask(text, [p.jpeg for p in parts])) as lines:
             async for raw in lines:
-                if self._again or self.desktop.killswitch.stopped:
+                if self._again or self._news or self.desktop.killswitch.stopped:
                     break
                 line = read(raw)
                 if isinstance(line, Mark) and line.kind in ("box", "circle"):
-                    found.append(line.at)
-                elif line is not None:
-                    found.append(None)
-                if len(found) == len(marks):
+                    number, mark = marks[n]
+                    placed[number] = parts[n].moved(mark, line.at)
+                elif isinstance(line, Prose) and line.text.strip(" .").lower() == "none":
+                    missing.append(marks[n])
+                else:
+                    continue  # a sentence in between is no place
+                n += 1
+                if n == len(marks):
                     break
-        missing = []
-        for n, (number, mark) in enumerate(marks):
-            if n < len(found) and found[n] is not None:
-                placed[number] = parts[n].moved(mark, found[n])
-            else:
-                missing.append((number, mark))
-        return missing
+        return missing + marks[n:]
 
     async def _watch(self) -> None:
         with contextlib.suppress(OSError, RuntimeError):  # no picture: then it is not known

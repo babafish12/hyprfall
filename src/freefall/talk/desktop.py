@@ -263,6 +263,7 @@ class Desktop:
         review_s: float = 0.0,  # a pause before what sends or deletes without a question; 0 = none
         review: Review = _wait,
         announce: Callable[[Command, str], str] = lambda cmd, on: on,  # what `review` is to say about it
+        draws: Callable[[], bool] = lambda: True,  # whether anything drawn can be seen
     ):
         """`where(window)`: the monitor it is on and the longest edge of a
         picture of that one; None to stay with `display`. `review(text, seconds)`
@@ -295,6 +296,7 @@ class Desktop:
         self._review_s, self._review, self._announce = review_s, review, announce
         self._careful = False  # this step had its pause: their hand on the mouse still stops it
         self._elsewhere = False  # on another monitor since the last look
+        self._draws = draws
         self._armed = False  # the user's input counts from now on
         self._touches = 0  # clicks and keys of theirs
         self._moved = self._touched = False  # since the last look: the pointer, and anything that can change the screen
@@ -666,7 +668,7 @@ class Desktop:
         """The part of the picture around a mark, enlarged, to check its place.
         None for one that needs no check: it is large, or only words."""
         w, h = self._image.size
-        if mark.kind == "note" or self._elsewhere:
+        if mark.kind == "note" or self._elsewhere or not self._draws():
             return None
         if mark.kind == "arrow":
             (x, y), mw, mh = mark.at[2:], 0.0, 0.0
@@ -678,7 +680,7 @@ class Desktop:
         pw, ph = min(w, max(270, 2 * mw) * wide), min(h, max(180, 3 * mh) * wide)
         x0, y0 = min(max(0, x - pw / 2), w - pw), min(max(0, y - ph / 2), h - ph)
         part = self._image.crop((round(x0), round(y0), round(x0 + pw), round(y0 + ph)))
-        zoom = min(3.0, 1100 / part.width)
+        zoom = min(3.0, 1100 / part.width, 2576 / part.height)
         part = part.resize((round(part.width * zoom), round(part.height * zoom)), Image.Resampling.LANCZOS)
         return Closer(encode_jpeg(part, 85), part.width, part.height, round(x0), round(y0), zoom)
 

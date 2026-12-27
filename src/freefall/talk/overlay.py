@@ -84,6 +84,8 @@ class Overlay:
     def move(self, screen: str) -> None:
         """What comes next belongs on that monitor. The marks on the other one
         would point at something else here."""
+        if not screen:  # Hyprland did not say
+            return
         self._next = (self._next[0], screen)
         if self._running and self.used and screen != self._screen:
             self._screen, self._marks = screen, []

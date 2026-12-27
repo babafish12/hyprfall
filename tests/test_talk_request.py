@@ -505,6 +505,22 @@ def test_a_mark_that_is_not_found_from_close_up_is_looked_for_around_it_and_then
     assert len(claude.sent) == 3 and [d.at for d in desk.drawn] == [(1, 2, 3, 4)] and result.ok
 
 
+def test_what_goes_wrong_in_the_closer_look_costs_neither_the_mark_nor_the_request():
+    def breaks(run, desk):
+        ask = run.conversation.ask
+
+        async def once(text, pictures=()):
+            if text.startswith("Picture 1"):
+                raise agent.AgentError("usage limit")
+            async for line in ask(text, pictures):
+                yield line
+
+        run.conversation.ask = once
+
+    result, _, desk = go([["circle 1 2 3 4 | klein", 'done "Da."']], prepare=breaks)
+    assert result.ok and result.text == "Da." and [d.at for d in desk.drawn] == [(1, 2, 3, 4)]
+
+
 def test_an_answer_waits_until_the_question_is_complete():
     def draft(run, desk):
         desk.held = True

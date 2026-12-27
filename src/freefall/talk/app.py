@@ -72,8 +72,10 @@ _YES = re.compile(
 )
 # "Ja, aber erst morgen" and "sicher nicht" are no yes.
 _YET = re.compile(
-    r"\b(?:nicht|nichts|kein\w*|nein|nee|nie|niemals|warte?|moment|stopp?|aber|erst|später|not|no|dont|never|wait|hold|but|later)\b"
+    r"\b(?:nicht|nichts|kein\w*|nein|nee?|nö|nie|niemals|warte?|moment|stopp?|aber|erst|später|lieber|lass|vergiss|"
+    r"abbrechen|abbruch|not|no|nope|dont|never|wait|hold|but|later|cancel|forget|abort)\b"
 )
+_FINE = re.compile(r"\b(?:kein problem|nichts dagegen|warum (?:auch )?nicht|no problem|why not)\b")
 # Said about the text and the drawings on the screen, while there are some.
 _AWAY = re.compile(
     r"(?:mach(?:e)?|nimm|tu|räum(?:e)?)?(?: das| den| die| es| alles)?(?: text| markierung(?:en)?| antwort)? ?(?:weg|ausblenden)|"
@@ -155,6 +157,7 @@ class Job:
         self, said: str, *, unsure: bool = False, draft: bool = False, writing: Callable[[], bool] = lambda: False
     ):
         self._writing = writing  # whether they are in the box right now, which has the keyboard
+        self.past_box = unsure and writing()  # spoken without the name while they were: perhaps not for us
         self.said, self.unsure = said, unsure
         self._parts = [(said, unsure)]  # what was said when, and whether without the name
         self.kill = KillSwitch()
@@ -206,6 +209,7 @@ class Job:
         if self.run is not None and self.run.over:
             self.late.append((words, unsure))
             return
+        self.past_box = self.past_box or unsure and self._writing()
         self.said = f"{self.said}. {words}"
         self._parts.append((words, unsure))
         if self.run is not None:
@@ -305,6 +309,8 @@ class Talk:
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         """For the ear: whatever model is set right now."""
+        if self._speech is None:  # still loading, or `problems` says why there is none
+            return ""
         try:
             text = await self._speech.transcribe(pcm, rate)
         except Exception as exc:  # whatever the model runs into, they have to see that it did not hear them
@@ -436,6 +442,8 @@ class Talk:
                 if self._job is None:
                     return result
                 await self._job.task  # Claude tries it
+                if not self.history:  # it took the words as meant for somebody else
+                    return Result(said, "", True, ignored=True)
                 last = self.history[0]
                 return Result(said, last["text"], last["ok"])
             return await self._do(Job(said))
@@ -504,7 +512,7 @@ class Talk:
         must not go on looking as if somebody could be heard."""
         while True:
             now = (self._trouble(), self.ear.is_open)
-            if now[0] and self._hearing == "listening" and not self._key_down:
+            if now[0] == "no sound" and self._hearing == "listening" and not self._key_down:
                 self._unheard()
             if now != self._heard_state:
                 self._heard_state = now
@@ -799,6 +807,12 @@ class Talk:
     def _writes(self) -> bool:
         return self.overlay.typing
 
+    def _meant(self, job: Job) -> None:
+        """Claude takes the words as meant for it: they wait for the box no longer."""
+        if job.past_box:
+            job.past_box = False
+            self._later(self._box_away())
+
     async def _box_away(self) -> None:
         """They have spoken instead: the keyboard goes back to their app."""
         if self.overlay.typing:
@@ -837,9 +851,9 @@ class Talk:
         """These are the words."""
         job, text = self._job, plain(words).replace("'", "")
         if self._question is not None and (_YES.match(text) or _NO.match(text)):
-            yes = _YES.match(text) is not None
-            self.answer(yes and not _YET.search(text))
-            if yes and _YET.search(text) and job is not None:
+            yes, yet = _YES.match(text) is not None, _YET.search(_FINE.sub("", text))
+            self.answer(yes and not yet)
+            if yes and yet and job is not None:
                 job.add(words, unsure)  # what they want instead
                 self._retitle(job)
         elif is_stop(words):
@@ -1067,6 +1081,7 @@ class Talk:
                         unsure=job.unsure,
                         max_seconds=self.cfg.talk_max_seconds,
                         earlier=self._earlier(job.said),
+                        meant=lambda: self._meant(job),
                     )
                     job.attach(run)
                     self._works(job)
@@ -1399,6 +1414,7 @@ class _Hands:
                 asks={kind: getattr(cfg, f"talk_ask_{kind}") for kind in consent.KINDS},
                 stops_on_touch=cfg.talk_takeover == "stop",
                 where=lambda window: where(window, cfg),
+                draws=lambda: cfg.talk_overlay and talk.overlay.connected,
             )
             desktop.words = [job.said]
             desktop.early = cfg.talk_early and job.draft and not job.unsure

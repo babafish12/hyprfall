@@ -812,7 +812,12 @@ class Watcher:
 
 
 def test_an_answer_stands_on_the_screen_until_something_else_is_asked(service):
-    s = service(['show "Zehn Franken."', "circle 10 10 20 10 | hier", 'done ""'], ["click 1 1 | A", 'done "ok"'])
+    s = service(
+        ['show "Zehn Franken."', "circle 10 10 20 10 | hier", 'done ""'],
+        ["none"],
+        ["none"],
+        ["click 1 1 | A", 'done "ok"'],
+    )
 
     async def go():
         w = Watcher(s.talk)
@@ -825,7 +830,7 @@ def test_an_answer_stands_on_the_screen_until_something_else_is_asked(service):
         await s.write("klick auf A")
         assert seen and not any(seen)  # no picture ever has it on it
         assert not s.talk.overlay.showing or [m for m in w.got if m["op"] == "toast"]
-        assert w.got[-1]["op"] == "toast" and w.got[-1]["text"] == "ok"
+        assert w.got[-1]["op"] == "toast" and w.got[-1]["text"] == "ok" and s.clicks
 
     asyncio.run(go())
 
@@ -984,7 +989,16 @@ def test_what_went_wrong_at_once_stays_on_the_screen(service):
 
 
 @pytest.mark.parametrize(
-    "said, does", [("ja", True), ("ja bitte", True), ("sicher nicht", False), ("ja aber erst morgen", False)]
+    "said, does",
+    [
+        ("ja", True),
+        ("ja bitte", True),
+        ("ja kein Problem", True),
+        ("okay vergiss es", False),
+        ("ok abbrechen", False),
+        ("sicher nicht", False),
+        ("ja aber erst morgen", False),
+    ],
 )
 def test_a_yes_with_a_but_is_no_yes(service, said, does):
     s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'], ['done "ok"'])
@@ -1042,5 +1056,34 @@ def test_muted_means_that_the_microphone_is_off_whatever_the_disk_says(service, 
         with pytest.raises(OSError):
             s.talk.mute(True)
         assert s.talk._stream is None and s.talk.indicator() == "muted"
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("answer, still_writing", [(['show "Zehn."', 'done ""'], False), (["ignore"], True)])
+def test_words_without_the_name_end_the_writing_only_if_they_were_meant(service, answer, still_writing):
+    s = service(answer)
+
+    async def go():
+        w = Watcher(s.talk)
+        s.talk.overlay.received({"do": "typing", "on": True})
+        s.talk._take("was kostet das", unsure=True)
+        await until(lambda: s.sent)
+        await asyncio.sleep(0.1)
+        closed = [m for m in w.got if m["op"] == "input" and not m["open"]]
+        assert bool(closed) is not still_writing
+        s.talk.overlay.received({"do": "typing", "on": False})
+        await s.over()
+        assert bool(w.cards) is not still_writing
+
+    asyncio.run(go())
+
+
+def test_a_voice_while_speech_to_text_loads_is_no_problem(service):
+    s = service()
+
+    async def go():
+        s.talk._speech = None
+        assert await s.talk.transcribe(b"", 16000) == "" and not s.talk.problems
 
     asyncio.run(go())
