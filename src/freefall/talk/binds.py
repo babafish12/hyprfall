@@ -35,8 +35,8 @@ _DIGITS = {f"code:{9 + n}": str(n % 10) for n in range(1, 11)}  # the row of num
 @dataclass(frozen=True)
 class Bind:
     """`effect`, for those that are not like the others: "session" (it ends, or
-    the computer goes off), "menu" (offers that), "kill", "lock" or "unknown"
-    (a function nobody can look into)."""
+    the computer goes off), "menu" (offers that), "kill", "close", "lock" or
+    "unknown" (a function nobody can look into)."""
 
     mask: int
     key: str
@@ -138,7 +138,7 @@ def _meaning(name: str, details: list[str], item: dict) -> tuple[str, str, str]:
         effects = [(str(e.get("does")), (e.get("args") or [None])[0]) for e in item.get("effects") or ()]
         kinds = [_effect(does, str(what)) for does, what in effects] + [_effect("", source) if source else "unknown"]
         does = ", ".join(dict.fromkeys(action(does, what) for does, what in effects))
-        effect = next((e for e in ("session", "menu", "kill", "unknown", "lock") if e in kinds), "")
+        effect = next((e for e in ("session", "menu", "kill", "unknown", "close", "lock") if e in kinds), "")
         return does[:80] or "a function of their own", "", effect
     if name in ("exec_cmd", "exec_raw"):
         line = details[0] or str(first or "")
@@ -184,8 +184,8 @@ _LOCKS = re.compile(r"(?i)\b(?:hypr|sway|gtk|way|i3|s)?lock\b|\block-?(?:session
 def _effect(name: str, text: str) -> str:
     if name == "exit":
         return "session"
-    if name.rsplit(".", 1)[-1] in ("kill", "signal"):
-        return "kill"
+    if (what := name.rsplit(".", 1)[-1]) in ("kill", "signal", "close"):
+        return "close" if what == "close" else "kill"
     for part in (text, _script(text)):
         for effect, pattern in (("menu", _MENU), ("session", _ENDS), ("kill", _KILLS)):
             if part and pattern.search(part):

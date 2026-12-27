@@ -498,10 +498,20 @@ def test_names_cannot_break_out_into_lua(desktop):
     assert not any("os.exit" in re.sub(r'"(?:[^"\\]|\\.)*"', "", action) for action in there.done)
 
 
-def test_what_the_settings_about_asking_call_it():
+def test_what_the_settings_about_asking_call_it(desktop, monkeypatch):
+    there = desktop(window("kitty"))
+    there.binds = [bind("M", "exit"), bind("C", "close"), bind("X", "kill"), bind("Q")]
     kinds = {"close": "close", 'kill "Code"': "close", "shutdown": "system", "logout": "system"}
-    kinds |= {"focus x": "", "lock": "", "workspace 3": "", "": ""}
+    kinds |= {"focus x": "", "lock": "", "workspace 3": "", "": "", "bind": ""}
+    kinds |= {
+        'bind "SUPER + M"': "system",
+        'bind "SUPER + C"': "close",
+        'bind "SUPER + X"': "close",
+        "bind SUPER+Q": "",
+    }
     assert {args: desk.kind(args) for args in kinds} == kinds
+    there.refuses = "no"
+    assert desk.kind('bind "SUPER + C"') == "close" and run('bind "SUPER + C"').problem
 
 
 def test_titles_give_away_nothing(desktop):

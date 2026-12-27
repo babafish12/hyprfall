@@ -78,7 +78,14 @@ async def run(args: str, *, said: str, unsure: bool = False) -> Outcome:
 def kind(args: str) -> str:
     """What the settings about asking first call it: "close", "system", or ""
     for what can be undone."""
-    verb = _Words(args).first()
+    words = _Words(args)
+    verb = words.first()
+    if verb == "bind":
+        try:
+            effects = {b.effect for b in _on_key(words.name)}
+        except hypr.HyprlandError:  # then it cannot be run either
+            return ""
+        return "system" if effects & {"session", "menu"} else "close" if effects & {"kill", "close"} else ""
     return "close" if verb in ("close", "kill") else "system" if verb in session.WAYS else ""
 
 
@@ -564,6 +571,10 @@ def _to_size(window: dict, wanted: list[int]) -> None:
 # --- their keys, and the session
 
 
+def _on_key(keys: str) -> list[binds.Bind]:
+    return [b for b in binds.bound() if (b.mask, b.key) == binds.combo(keys)]
+
+
 async def _bind(order: _Order) -> str:
     """What one of their keys does, without the key: that would only work as
     long as nothing else has the keyboard."""
@@ -571,7 +582,7 @@ async def _bind(order: _Order) -> str:
     if not key:
         raise NotDone('say which key, as in bind "SUPER + E"')
     keys = " + ".join([*binds.modifiers(mask), key.upper() if len(key) == 1 else key])
-    found = [b for b in binds.bound() if (b.mask, b.key) == (mask, key)]
+    found = _on_key(order.words.name)
     here = [b for b in found if not b.submap and not b.mouse]
     if not here:
         why = "only works with the mouse" if any(b.mouse for b in found) else "is only there in a mode of its own"
