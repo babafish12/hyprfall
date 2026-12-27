@@ -1479,3 +1479,17 @@ def test_its_own_growing_card_is_not_news_on_the_screen(monkeypatch):
         assert run_._watching.cancelled()
 
     asyncio.run(main())
+
+
+def test_words_in_the_middle_of_a_paragraph_are_heard_and_the_half_is_no_answer():
+    async def main():
+        claude, drawn = Claude(), []
+        run_ = r.Run("was ist das", claude, Desk())
+        run_.desktop.draw = lambda line, part=False: drawn.append((line, part))
+        run_._part('show "Das ist ein ')
+        run_.add("und auf Englisch")
+        run_._part('show "Das ist ein rotes Rad ')
+        assert len(drawn) == 1 and drawn[0][1]
+        assert run_.unanswered == [("und auf Englisch", False)] and run_.answer == []
+
+    asyncio.run(main())

@@ -290,7 +290,7 @@ After an update, run the first and the fifth of these commands again and then `s
 - **Say the name and what to do, in one breath.** "Freefall, open the calendar", "Freefall, answer Anna that I'm ten minutes late", "Freefall, what does this error mean?" Turn it on under Voice, *Always listen for the name*. The icon in the bar shows that it hears you.
 - **Or hold Super+Space, speak, let go.** That works with and without the name.
 - **Several things at once.** "Go to the course page, log in with the saved password and open Physics" runs to the end: freefall waits for each page, looks at it and goes on.
-- **Go on without the name.** For 8 seconds after an answer you can just continue: "and now the second one", "no, the other Anna". It remembers the conversation for 15 minutes, so "it" and "there" are understood.
+- **Go on without the name.** For 8 seconds after an answer you can just continue: "and now the second one", "no, the other Anna". It remembers the conversation for 15 minutes, so "it" and "there" are understood. After about five screenshots Claude gets a new conversation with a short summary of the last requests, because a long one makes every answer slower.
 - **Talk to it while it works,** with the name or without: "the later train is fine too", "and send it to Anna as well". It finishes the step it is on, looks at the screen again with your words, and then carries on, corrects itself or does more. The icon shows that it hears you, and for a moment that your words have arrived.
 - **Hold it back:** begin with "no", "wait" or "wrong", forbid it ("don't send that"), or say the name. Then nothing more is clicked until you have finished speaking, or for 8 seconds at most if you did not say the name. Something that sends, deletes or pays also waits for up to 2 seconds while you are still speaking, whatever you say.
 - **"Wait a moment"** keeps the request open: it does nothing until you say "okay" or "go on".
@@ -298,7 +298,7 @@ After an update, run the first and the fifth of these commands again and then `s
 - **Let it wait.** "Install the updates and tell me when they are done": it looks at the screen again when something has changed there, after a minute at the latest. Meanwhile you can use the computer, or lock the screen. While you work in another window, it goes by the title of the one it waits for and leaves yours in front. That waiting does not count against the time limit. After 15 minutes of it, or earlier if nothing moves any more, it stops and says so.
 - **Start over:** "forget everything" ends the conversation, and the next request knows nothing of it. While it works, say the name with it.
 - **Your mouse and keyboard win.** When you use them, freefall waits until your hands are still, looks again and goes on. It can also stop instead: *When I use the mouse or keyboard*, under Behaviour.
-- **Plain commands run at once,** without Claude: "open Firefox", "close Firefox", "go to workspace 3", "full screen", "scroll down", "new tab", "go back", "undo", "louder", "next song".
+- **Plain commands run at once,** without Claude: "open Firefox", "close Firefox", "go to workspace 3", "full screen", "scroll down", "new tab", "go back", "undo", "louder", "sound off", "next song", "open YouTube" (also Google, Gmail, Google Maps, GitHub, Wikipedia, ChatGPT, Netflix and Reddit, unless there is an app of that name).
 - **Write instead of speaking:** tap Super+Space while nothing runs, and a field opens on the screen. It is the same conversation, so you can speak, then write, then speak. The overview of the window has a field too, and `freefall talk --once "what is on the screen?"` does one request in a terminal and prints each step.
 
 Words with the name, with the key held or typed are surely meant for freefall. Without the name, Claude works out from the words and the screen whether they were. What was meant for somebody else changes nothing, and neither does a plain "okay" or "thanks", unless it is waiting. Where people talk all the time, or a film runs, only "stop" still interrupts it without the name. Everything else waits for its next look at the screen, and more than 15 seconds of talk without a pause are dropped: say the name there.
@@ -330,7 +330,7 @@ Before it changes the settings of DMS, the command keeps a copy of them. It adds
 
 Ask about what you see, and the answer appears on the monitor you work on, with headings, lists and code if it needs them. "Show me where I change my password" draws a circle, a box, an arrow or a note at the right place.
 
-The text never takes the keyboard away from your app, and clicks go through everything but the card itself. A long answer scrolls. It is hidden for the moment a screenshot is taken, so Claude never sees its own answers.
+The text never takes the keyboard away from your app, and clicks go through everything but the card itself. It grows while Claude writes it, and a long answer scrolls. It is hidden for the moment a screenshot is taken, so Claude never sees its own answers.
 
 Once the request is over, an answer goes by itself when there was time to read it: after 10 seconds if it is short, after 28 if it has 50 words, after 2 minutes at the latest, and not before 20 seconds if something is drawn. Move the pointer onto the card, and it stays as long as the pointer is there. The field you write in goes 8 seconds after you last needed it. *How long an answer stays*, under Screen, makes all that two and a half times as long, or leaves everything until you close it. You can close it earlier: with a click on the cross, with Esc or, while nothing runs, by saying "hide that". Esc also ends a request that is running. The next request replaces it.
 
@@ -369,7 +369,7 @@ For each kind of step there is a setting: signing in, sending and posting, delet
 | "When is the first assignment due?", answered from the screen | | 1.2 to 1.9 s |
 | "Go to the course page, log in with the saved password and open Physics": five pages, each 0.6 s slow | 1.2 s | 13 s |
 
-Counted from the end of the sentence: `talk_pause_ms` of silence, or the key let go. A few runs each on 27 December 2026, with Claude Sonnet 5.6 at low effort, a 3840×1200 monitor and a 16-core laptop; not a benchmark. What makes it quick: your words go to Claude at the first short pause, while nothing runs until the sentence is over; the screenshot is taken before the last word is text; one Claude Code stays ready; and each line it writes runs before the next one exists.
+Counted from the end of the sentence: `talk_pause_ms` of silence, or the key let go. A few runs each on 27 December 2026, with Claude Sonnet 5.6 at low effort, a 3840×1200 monitor and a 16-core laptop; not a benchmark. What makes it quick: your words go to Claude at the first short pause, while nothing runs until the sentence is over; the screenshot is taken before the last word is text; one Claude Code stays ready; each line it writes runs before the next one exists; and a conversation is replaced before it gets long. Nearly all of the rest is the time until Claude begins to answer. In 12 requests side by side on the same day, Opus 5.6 at low effort began 0.6 to 1.1 seconds earlier than Sonnet 5.6. By the list prices it costs twice as much, so it uses up a plan faster.
 
 ### Settings
 
@@ -771,6 +771,13 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - More models in the benchmarks. [BENCHMARKS.md](BENCHMARKS.md) has task success and median task time for three planners and the offline speed tests, with the raw runs; the Anthropic, Gemini, ChatGPT and Ollama routes are not measured yet.
 
 ## Changelog
+
+**27 Dec 2026: 0.7.1** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
+
+- Changed: a new conversation begins after about five screenshots, and it is told what was said, done and shown before. Claude reads everything again before each answer: in two runs of 40 requests its first line took 1.4 seconds at the beginning and 2.4 at the end.
+- New: an answer appears on the screen while Claude writes it. The first words of a longer explanation are there about half a second earlier.
+- New: "open YouTube" and other well-known pages, and "sound off" in more wordings, run at once, without Claude.
+- The journal shows for every request how many answers and pictures it took.
 
 **27 Dec 2026: 0.7.0** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
 
