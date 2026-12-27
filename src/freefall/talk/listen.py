@@ -9,6 +9,11 @@ at most PROBE_S of it, and if it does not start with the name the rest of that
 part is not even transcribed. That keeps a film in the background from costing
 a processor core. After the name everything counts until they are silent for
 `pause_ms`.
+
+Turning words into text takes a tenth of a second and more. So it begins with
+the first moment of silence, and the text is there when that has become a
+pause. If they go on instead, it was for nothing; next to people who talk all
+the time it is therefore left out.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import difflib
 import re
 import time
 import unicodedata
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
@@ -28,11 +34,15 @@ PROBE_S = 1.6
 START_MS = 90  # that much speech, and somebody says something
 BEFORE_MS = 300  # what came before that belongs to it: it began softly
 PART_PAUSE_MS = 240  # people pause for a moment before they call a name
+AHEAD_MS = 120  # so much silence, and their words begin to become text
 MIN_PART_MS = 180
 SHORT_PAUSE_MS = 330  # enough when the words are a whole command, such as "stopp"
 AFTER_NAME_S = 7.0  # "Freefall?" and then nothing: how long it stays all ears
 ALIKE = 0.76  # how close to the name a word must sound
+MAYBE = 0.5  # only that close, and a longer look decides
 MAX_SPEECH_S = 60.0
+OTHERS, OTHERS_S = 6, 45.0  # so much that was not for us in so short a time: people talk, or a film
+DEAF_S = 2.0
 # What Parakeet makes of a bang or of plain noise. It must not answer a question.
 _NO_WORDS = re.compile(r"(?i)(?:\W*\b(?:yeah|uh|huh|um|h?m+|mhm|ähm?|eh)\b)+\W*\Z")
 
@@ -60,7 +70,7 @@ def alike(said: str, name: str) -> float:
 _CALLS = re.compile(r"(?i)^(?:(?:hey|hi|hallo|hello|ok|okay|he|ey|also|so|ja|du|äh|ähm|und|bitte)[\s,.!?]+)+")
 
 
-def after_name(text: str, names: list[str]) -> str | None:
+def after_name(text: str, names: list[str], enough: float = ALIKE) -> str | None:
     """What follows the name at the beginning of `text`, "" if it is all they
     said. None if it does not begin with the name."""
     text = text.strip()
@@ -73,7 +83,7 @@ def after_name(text: str, names: list[str]) -> str | None:
                 score = alike(start[: words[n - 1].end()], name)
                 if score > best:
                     best, end = score, words[n - 1].end()
-        if best >= ALIKE:
+        if best >= enough:
             return start[end:].lstrip(" ,.!?;:-–…").strip()
     return None
 
@@ -92,6 +102,7 @@ class _Speech:
     loud: int = 0  # ms of speech in this part
     enough_ms: int = 0  # so long a silence ends it, if not the usual one
     state: str = "open"  # open | called | passed (not for us, until the next pause)
+    look_s: float = PROBE_S  # how much of this part shows whether it is for us
     named: bool = False
     text: str | None = None  # what was said in this part, as long as nothing was added
     writing: asyncio.Task | None = None  # turns it into text
@@ -130,7 +141,7 @@ class Ear:
         self._speech, self._rate = speech, rate
         self._on_called, self._on_early, self._on_said, self._on_nothing = on_called, on_early, on_said, on_nothing
         self._quick, self._bare, self._on_pause = quick, bare, on_pause
-        self.fed_at = time.monotonic()
+        self.fed_at = self._sound_at = time.monotonic()
         self.level = 0.0  # how well a voice stands out, up to 1
         self.last_text = ""  # the last thing that was for us, as it was understood
         self._voice: Voice | None = None
@@ -140,6 +151,7 @@ class Ear:
         self._now: _Speech | None = None
         self._recording = False
         self._open_until = float("-inf")
+        self._others: deque[float] = deque(maxlen=OTHERS)  # when there were words that were not for us
         self._tasks: set[asyncio.Task] = set()
 
     def _bytes(self, ms: float) -> int:
@@ -157,6 +169,16 @@ class Ear:
     @property
     def is_open(self) -> bool:
         return time.monotonic() < self._open_until
+
+    @property
+    def deaf(self) -> str:
+        """Why nobody can be heard: "no sound" (nothing comes from the
+        microphone), "silent" (nothing but zeros: it is muted or unplugged, a
+        room is never that quiet), else ""."""
+        now = time.monotonic()
+        if now - self.fed_at > DEAF_S:
+            return "no sound"
+        return "silent" if now - self._sound_at > DEAF_S else ""
 
     def record(self) -> None:
         """The key is down: everything from now on belongs to that recording."""
@@ -191,6 +213,8 @@ class Ear:
     def feed(self, chunk: bytes) -> None:
         """The next piece of sound, of any length."""
         self.fed_at = time.monotonic()
+        if any(chunk):
+            self._sound_at = self.fed_at
         self._rest += chunk
         size = self._bytes(FRAME_MS)
         while len(self._rest) >= size:
@@ -218,7 +242,9 @@ class Ear:
         now.mute = 0 if speaks else now.mute + FRAME_MS
         now.quiet = 0 if sounds else now.quiet + FRAME_MS
         if sounds:
-            now.text, now.stale = None, True
+            now.text, now.stale, now.enough_ms = None, True, 0
+        if now.state == "open" and not now.loud:  # this part has not begun yet
+            now.part = max(now.part, len(now.sound) - self._bytes(BEFORE_MS))
         enough = now.enough_ms or max(self.pause_ms, SHORT_PAUSE_MS)
         over = now.quiet >= enough or now.mute >= enough + 300
         if not self._recording and (over or len(now.sound) >= self._bytes(MAX_SPEECH_S * 1000)):
@@ -228,20 +254,36 @@ class Ear:
             self._more(now)
 
     def _more(self, now: _Speech) -> None:
-        pause = now.quiet >= PART_PAUSE_MS
-        if now.state == "passed":
-            if pause:
-                self._next_part(now)
-        elif now.writing is None and now.text is None and now.loud >= MIN_PART_MS:
-            if pause or now.state == "open" and len(now.sound) - now.part >= self._bytes(PROBE_S * 1000):
+        """They speak, or have just stopped: is it time to write down what they
+        said so far, or to tell about a pause?"""
+        ahead = now.state == "called" or not self._others_talk()
+        if now.writing is None and now.text is None and now.state != "passed" and now.loud >= MIN_PART_MS:
+            seen = now.state == "open" and len(now.sound) - now.part >= self._bytes(now.look_s * 1000)
+            if seen or now.quiet >= (AHEAD_MS if ahead else PART_PAUSE_MS):
                 now.stale = False
-                if now.state == "called" or pause and not now.part:
-                    self._on_pause()
                 now.writing = self._run(self._write(now, bytes(now.sound[now.part :])))
+        if now.quiet == PART_PAUSE_MS:
+            maybe = ahead and now.writing is not None and not now.part
+            if maybe or now.state == "called" and now.loud >= MIN_PART_MS:
+                self._on_pause()
+            if now.writing is None:
+                self._pause(now)
 
-    def _next_part(self, now: _Speech) -> None:
-        now.state, now.loud, now.text = "open", 0, None
-        now.part = max(0, len(now.sound) - self._bytes(150))
+    def _others_talk(self) -> bool:
+        """People talk to each other, or a film runs. Then it is not worth it
+        to look at every short gap between their words, only after a pause."""
+        return len(self._others) == OTHERS and time.monotonic() - self._others[0] < OTHERS_S
+
+    def _pause(self, now: _Speech) -> None:
+        """They are quiet long enough to call it a pause, and no text is on its way."""
+        if now.state == "called":
+            if now.text is not None and (words := self._words(now.text, now)):
+                self._on_early(words, now.named)
+                now.enough_ms = SHORT_PAUSE_MS if self._quick(words) or is_stop(words) else 0
+        elif now.state == "passed" or now.text is not None or now.loud < MIN_PART_MS:
+            # It was not for us. What comes next may begin with the name.
+            now.state, now.loud, now.text, now.look_s = "open", 0, None, PROBE_S
+            now.part = len(now.sound) - self._bytes(150)  # nothing of the words before the pause
 
     def _run(self, coro) -> asyncio.Task:
         task = asyncio.get_running_loop().create_task(coro)
@@ -263,19 +305,20 @@ class Ear:
         if now.state == "open":
             if (named := after_name(text, self.names) is not None) or self._bare(text):
                 now.state, now.named = "called", named
+                self._others.clear()
                 if self._now is now:
                     self._on_called()
-            elif self._now is now and now.quiet >= PART_PAUSE_MS:
-                self._next_part(now)
             else:
-                now.state = "passed"
-        if now.state != "called" or now.stale:
-            return
-        now.text = text
-        words = self._words(text, now)
-        if words and self._now is now:
-            self._on_early(words, now.named)
-            now.enough_ms = SHORT_PAUSE_MS if self._quick(words) or is_stop(words) else 0
+                self._others.append(time.monotonic())
+                if len(pcm) >= self._bytes(now.look_s * 1000):
+                    if now.look_s == PROBE_S and after_name(text, self.names, MAYBE) is not None:
+                        now.look_s *= 2
+                    else:
+                        now.state = "passed"
+        if not now.stale:
+            now.text = text
+        if self._now is now and now.quiet >= PART_PAUSE_MS:
+            self._pause(now)
 
     def _words(self, text: str, now: _Speech) -> str:
         """`text` without the name, should it begin with that."""
@@ -288,8 +331,10 @@ class Ear:
         """They are silent."""
         if now.writing is not None:
             await asyncio.wait([now.writing])
-        if now.state == "open" and now.loud >= MIN_PART_MS:
-            await self._write(now, pcm[: self._bytes(PROBE_S * 1000)])
+        while now.state == "open" and now.text is None and now.loud >= MIN_PART_MS:
+            look = pcm[: self._bytes(now.look_s * 1000)]
+            now.stale = len(look) < len(pcm)
+            await self._write(now, look)
         if now.state != "called":
             return
         self.last_text = now.text if now.text is not None else await self._text(pcm)
