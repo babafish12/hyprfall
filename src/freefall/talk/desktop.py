@@ -17,7 +17,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field, replace
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Iterator
 
 from PIL import Image, ImageChops
 
@@ -27,6 +27,7 @@ from ..act.interrupt import UserInputMonitor
 from ..act.interrupt_linux import modifiers_down
 from ..act.open_linux import OpenError, open_target
 from ..act.events import OSEvent
+from ..act.mapping import Mapping
 from ..capture.gate import diff_score, encode_jpeg, thumbnail
 from ..clock import SessionClock
 from ..commands import Command, Rejected, parse_line
@@ -181,6 +182,13 @@ def without_popup(pressed: View | None, released: View | None) -> View | None:
 
 
 Confirm = Callable[[Command, Verdict, str], Awaitable[bool]]
+Review = Callable[[str, float], Awaitable[bool]]
+HELD_BACK = "the person has stopped it. Do not try another way; say so in done"
+
+
+async def _wait(what: str, seconds: float) -> bool:
+    await asyncio.sleep(seconds)
+    return True
 
 
 def target_elements(cmd: Command, on: str) -> list[dict]:
@@ -221,9 +229,14 @@ class Desktop:
         asks: dict[str, str] | None = None,  # kind of step (consent.KINDS) -> never | unless_said | always
         stops_on_touch: bool = False,  # any use of the mouse or keyboard ends the request
         where: Callable[[dict], tuple[DisplayGeometry, int] | None] = lambda window: None,
+        review_s: float = 0.0,  # a pause before what sends or deletes without a question; 0 = none
+        review: Review = _wait,
+        announce: Callable[[Command, str], str] = lambda cmd, on: on,  # what `review` is to say about it
     ):
         """`where(window)`: the monitor it is on and the longest edge of a
-        picture of that one; None to stay with `display`."""
+        picture of that one; None to stay with `display`. `review(text, seconds)`
+        shows what is about to happen for that long; False when they do not want
+        it. It is cancelled when they take the mouse or stop the request."""
         self.words: list[str] = []  # what the user has said that this is about, the newest last
         self.display = display
         self.screen = screen
@@ -243,10 +256,12 @@ class Desktop:
         self.early = False  # what does no harm may run while they are still speaking
         self._trace = trace
         self.asking = False  # a question to the user is open
-        self._lost = ""  # why a yes could not be acted on
+        self._lost = ""  # why a step does not run although it may
         self._on = ""
         self.monitor: UserInputMonitor | None = None
         self._stops_on_touch, self._where = stops_on_touch, where
+        self._review_s, self._review, self._announce = review_s, review, announce
+        self._careful = False  # this step had its pause: their hand on the mouse still stops it
         self._elsewhere = False  # on another monitor since the last look
         self._armed = False  # the user's input counts from now on
         self._touches = 0  # clicks and keys of theirs
@@ -330,7 +345,7 @@ class Desktop:
         kind = consent.kind_of(self._on, verdict.reason, self.words)
         setting = self.asks.get("close" if kind == "discard" else kind, "unless_said")
         if not consent.must_ask(setting, kind, self._on, self.words):
-            return True
+            return await self._reviewed(cmd, kind)
         self._clear()
         await asyncio.sleep(0.15)  # what the last step did is on the screen
         front, pointer, before = _front(), hypr.cursor(), await self._grab()
@@ -346,23 +361,65 @@ class Desktop:
             return False
         return ok
 
+    async def _reviewed(self, cmd: Command, kind: str) -> bool:
+        """The pause before a step that sends or deletes and asks nothing, if
+        they want one. Whether it may run: Esc and "stop" end the request, a
+        hand on the mouse or the keyboard keeps just this step from running,
+        and so does anything they say instead."""
+        if self._review_s <= 0:
+            return True
+        typed = cmd.args.get("text", self.gate.typed_line if kind == "terminal" else None)
+        if not consent.is_final(kind, typed):
+            return True
+        self._clear()
+        await asyncio.sleep(0.15)  # what the last step did is on the screen
+        front, before, ok = _front(), await self._grab(), False
+        self._moved = False
+        showing = asyncio.create_task(self._review(self._announce(cmd, self._on), self._review_s))
+        try:
+            while not (self.killswitch.stopped or self.void or self._moved or self._touched):
+                if showing.done() and not self._held:
+                    ok = showing.result()
+                    break
+                await asyncio.sleep(0.02)
+        finally:
+            showing.cancel()
+            await asyncio.wait([showing])
+        there = ok and await self._still_there(cmd, front, before)
+        if self.void:
+            self._lost = "the person has said something new"
+        elif not ok or self._moved or self._touched:
+            self._lost = HELD_BACK
+        elif not there:
+            self._lost = "the screen changed in the pause before it"
+        self._careful = not self._lost
+        self._trace(
+            f"a pause before {cmd.verb} on {self._on!r} ({kind}): {'went on' if self._careful else 'held back'}"
+        )
+        return self._careful
+
+    async def _still_there(self, cmd: Command, front: str | None, before: Image.Image) -> bool:
+        """Whether the same window is in front and the place of the click looks
+        as it did, a moment from now at the latest."""
+        deadline = time.monotonic() + BACK_S
+        while _front() != front or not same_place(before, await self._grab(), cmd):
+            if time.monotonic() > deadline:
+                return False
+            await asyncio.sleep(0.05)
+        return True
+
     async def _as_before(
         self, cmd: Command, front: str | None, pointer: tuple[float, float], before: Image.Image
     ) -> bool:
         """The user said yes to what was on the screen when they were asked.
         Whether that is back, a moment after the question is gone."""
-        deadline = time.monotonic() + BACK_S
         if front is not None:
             try:
                 hypr.focus_window(front)
             except hypr.HyprlandError:  # it was closed meanwhile
                 return False
         self.backend.post(OSEvent("mouse_move", *pointer))  # what it hovers over is lit up again
-        while _front() != front or not same_place(before, await self._grab(), cmd):
-            if time.monotonic() > deadline:
-                return False
-            await asyncio.sleep(0.05)
-        return True
+        return await self._still_there(cmd, front, before)
 
     async def _pause(self, seconds: float) -> None:
         """A `wait` that a stop cuts short."""
@@ -503,7 +560,7 @@ class Desktop:
         self._on = on
         problem = None
         for part, judged in in_parts(cmd, on):
-            self._lost = ""
+            self._lost, self._careful = "", False
             await self._uncovered(part)
             verdict = await self._judge(judged, on) if judged is not None else Verdict("allow")
             if self.killswitch.stopped:
@@ -558,15 +615,50 @@ class Desktop:
         if cmd.verb == "wait":
             await self._pause(cmd.args["ms"] / 1000)
             return None
+        if (why := await self._go_there(cmd, frame)) is not None:
+            return why
         problem = (await self.executor.execute(cmd, frame)).error
         if problem is not None and self._moved and not self._touched and _target(cmd):
             # Their hand was on the mouse at that very moment, nothing was clicked.
-            if (why := await self._hands_off()) is not None:
+            if (why := await self._after_them()) is not None:
                 return why
             problem = (await self.executor.execute(cmd, frame)).error
         if cmd.verb != "type":
             await asyncio.sleep(0.03)
         return problem
+
+    async def _go_there(self, cmd: Command, frame: Frame) -> str | None:
+        """Let the pointer glide to where the command lands, if it is not to
+        jump. A stop, their hand on the mouse or their voice halts it on the
+        spot; then it waits and sets out again from there. Why the command must
+        not run after all, or None."""
+        way, target = getattr(self.backend, "way", None), _target(cmd)
+        if way is None or target is None:
+            return None
+        there = Mapping.for_frame(frame).to_global(*target)
+        while await self._interrupted(way(*there)):
+            if (why := await self._after_them()) is not None:
+                return why
+        return None
+
+    async def _after_them(self) -> str | None:
+        """They came in between before anything was clicked. It waits and goes
+        on, unless they were just told that they can stop it like that. Why the
+        command must not run after all, or None."""
+        if self._careful and (self._moved or self._touched):
+            return f"not run: {HELD_BACK}"
+        return await self._hands_off()
+
+    async def _interrupted(self, way: Iterator[float]) -> bool:
+        """Go that way. Whether something came in between."""
+        try:
+            for wait in way:
+                await asyncio.sleep(wait)
+                if self.killswitch.stopped or self.void or self._held or self._moved or self._touched:
+                    return True
+        except (OSError, RuntimeError):  # then it jumps, and the command itself says what is wrong
+            pass
+        return False
 
     async def _uncovered(self, cmd: Command) -> None:
         """Let a popup pass that lies over the target: it would take the
@@ -603,7 +695,10 @@ class Desktop:
         )
         if verdict.action == "allow" and (why := asks_here(cmd, on)):
             verdict = replace(verdict, action="confirm", reason=why)
-        return await self.gate.finalize(cmd, verdict)
+        verdict = await self.gate.finalize(cmd, verdict)
+        if verdict.action == "allow" and verdict.reason.endswith("(confirmations off)"):  # else _ask has seen to it
+            await self._reviewed(cmd, consent.kind_of(on, verdict.reason, self.words))
+        return verdict
 
 
 def _target(cmd: Command) -> tuple[int, int] | None:

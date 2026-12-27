@@ -21,12 +21,14 @@ from .consent import CHOICES, KINDS
 MODELS = ("claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6")
 SPEECH = ("parakeet:v3", "canary:180m-flash", "whisper:turbo", "whisper:small")
 LANGUAGES = ("", "de", "en", "fr", "it", "es")
+MOUSE_SPEEDS = ("instant", "fast", "natural")
+COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 
 
 @dataclass(frozen=True)
 class Setting:
     key: str
-    kind: str  # switch | choice | text | long_text | number | words | keys | microphone | monitor
+    kind: str  # switch | choice | text | long_text | number | words | keys | color | microphone | monitor
     page: str  # voice | behaviour | claude | screen
     group: str
     options: tuple[str, ...] = ()
@@ -47,13 +49,20 @@ ALL = (
     Setting("stt_language", "choice", "voice", "speech", LANGUAGES),
     Setting("stt", "choice", "voice", "speech", SPEECH),
     *(Setting(f"talk_ask_{kind}", "choice", "behaviour", "ask", CHOICES) for kind in KINDS),
+    Setting("talk_review_s", "number", "behaviour", "ask", low=0, high=10),
     Setting("talk_takeover", "choice", "behaviour", "work", ("pause", "stop")),
     Setting("talk_quick", "switch", "behaviour", "work"),
+    Setting("talk_early", "switch", "behaviour", "work"),
     Setting("talk_max_seconds", "number", "behaviour", "work", low=0, high=3600, step=30),
     Setting("talk_model", "choice", "claude", "model", MODELS),
     Setting("talk_effort", "choice", "claude", "model", ("low", "medium", "high")),
-    Setting("talk_memory_minutes", "number", "claude", "model", low=0, high=240, step=5),
+    Setting("talk_desk_knowledge", "switch", "claude", "knows"),
+    Setting("talk_memory_minutes", "number", "claude", "knows", low=0, high=240, step=5),
     Setting("talk_instructions", "long_text", "claude", "about"),
+    Setting("talk_overlay", "switch", "screen", "answers"),
+    Setting("talk_text_color", "color", "screen", "answers"),
+    Setting("talk_text_background", "color", "screen", "answers"),
+    Setting("talk_mouse_speed", "choice", "screen", "mouse", MOUSE_SPEEDS),
     Setting("display", "monitor", "screen", "picture"),
     Setting("max_edge", "number", "screen", "picture", low=800, high=2576, step=32),
     Setting("exclude_bundle_ids", "words", "screen", "picture"),
@@ -86,12 +95,26 @@ def check(key: str, value):
     if not isinstance(value, str) or len(value) > 4000:
         raise ValueError("text")
     value = value.strip()
+    if kind == "color":
+        if value and not COLOR.match(value):
+            raise ValueError('a colour such as "#1e66f5", or nothing for the theme\'s')
+        return value.lower()
     if key == "talk_name" and not 2 < len(re.sub(r"\W", "", value)) <= 30:
         raise ValueError("a name of 3 to 30 letters")
     # A model of their own is fine, a word that is no choice at all is not.
     if kind == "choice" and value not in setting.options and key not in ("talk_model", "stt", "stt_language"):
         raise ValueError(f"one of {', '.join(setting.options)}")
     return value
+
+
+def style(cfg: config.Config) -> tuple[str, str]:
+    """The colours of the text on the screen and of what is behind it; "" is
+    the theme's. Something in the file that is no colour counts as that too."""
+    text, background = (
+        color.strip().lower() if COLOR.match(color.strip()) else ""
+        for color in (cfg.talk_text_color, cfg.talk_text_background)
+    )
+    return text, background
 
 
 def write(path: Path, key: str, value) -> None:

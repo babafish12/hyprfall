@@ -67,6 +67,19 @@ _REASONS = (
 )
 
 
+_SHELL_DELETES = re.compile(r"\b(?:rm|rmdir|unlink|shred)\s")
+
+
+def is_final(kind: str, typed: str | None = None) -> bool:
+    """Whether a step of this kind is the one that sends, posts or deletes.
+    `typed`: what a `type` writes, or the line in a terminal that Return runs.
+    Writing sends nothing, the Return after it is a step of its own; a command
+    in a terminal is judged by what it says."""
+    if typed is not None:
+        return kind == "terminal" and bool(_SHELL_DELETES.search(typed))
+    return kind in ("send", "delete")
+
+
 def _plain(text: str) -> str:
     """Lower case, one space between words, no punctuation."""
     text = unicodedata.normalize("NFC", text.lower()).replace("'", "").replace("’", "")
