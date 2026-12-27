@@ -248,10 +248,13 @@ freefall notes remove Mail                                             # or: fre
 flowchart LR
   voice["“Freefall, …”<br>or Super+Space held"] --> stt["Speech to text<br>on this computer"]
   stt -- "a plain command" --> gate
+  config["Your Hyprland config in short<br>and the open windows"] --> claude
   stt -- "anything else" --> claude["Your Claude Code<br>one conversation, kept open"]
   screen["Screenshot<br>password managers black"] --> claude
   claude -- "one command per line" --> gate["Safety gate<br>asks before risky steps<br>you did not ask for"]
   gate --> input["Virtual mouse and keyboard"]
+  gate --> desk["Windows and workspaces<br>through Hyprland"]
+  claude --> overlay["Answer and marks<br>on the screen"]
   input --> screen
 ```
 
@@ -264,6 +267,7 @@ You need:
 - Python 3.12 or 3.13.
 - `grim`, `zenity`, `notify-send`, `pactl` and `parec` (on Arch: `grim zenity libnotify libpulse`).
 - For the window: GTK 4, libadwaita and PyGObject for the system's own Python (on Arch: `gtk4 libadwaita python-gobject`).
+- For the icon in the bar and the answers on the screen: [DMS](https://github.com/AvengeMedia/DankMaterialShell) (Dux Modular Shell, before that DankMaterialShell). Without it freefall works too, and uses small notes and notifications instead.
 - Your user in the `input` group: that is how freefall notices that you take the mouse or press Esc.
 
 ```bash
@@ -271,6 +275,7 @@ uv tool install --python 3.13 ".[local-stt]"   # in this folder
 freefall speech-model install parakeet:v3      # 670 MB, once, checked by SHA-256
 freefall talk --check                          # says what is missing
 freefall talk                                  # leave it running
+freefall bar install                           # the icon in the bar, and answers on the screen
 freefall app --install                         # adds "Freefall" to your app launcher
 freefall app                                   # opens the window
 ```
@@ -279,17 +284,57 @@ To have it ready after every login, copy [`packaging/linux/freefall-talk.service
 
 ### Talk to it
 
-- **Say the name and what to do, in one breath.** "Freefall, open the calendar", "Freefall, answer Anna that I'm ten minutes late", "Freefall, what does this error mean?" Turn it on under Voice, *Always listen for the name*. A note at the top right shows what was understood.
+- **Say the name and what to do, in one breath.** "Freefall, open the calendar", "Freefall, answer Anna that I'm ten minutes late", "Freefall, what does this error mean?" Turn it on under Voice, *Always listen for the name*. The icon in the bar shows that it hears you.
 - **Or hold Super+Space, speak, let go.** That works with and without the name.
 - **Several things at once.** "Go to the course page, log in with the saved password and open Physics" runs to the end: freefall waits for each page, looks at it and goes on.
 - **Go on without the name.** For 8 seconds after an answer you can just continue: "and now the second one", "no, the other Anna". It remembers the conversation for 15 minutes, so "it" and "there" are understood.
 - **Add or correct while it works.** What you say then belongs to the running request.
 - **Stop:** say "stop" (with or without the name), press Esc, or tap Super+Space.
+- **Start over:** "forget everything" ends the conversation, and the next request knows nothing of it.
 - **Your mouse and keyboard win.** When you use them, freefall waits until your hands are still, looks again and goes on. It can also stop instead: *When I use the mouse or keyboard*, under Behaviour.
-- **Plain commands run at once,** without Claude: "open Firefox", "scroll down", "new tab", "go back", "undo", "louder", "next song".
-- **Write instead of speaking:** the overview of the window has a field for it, and `freefall talk --once "what is on the screen?"` does one request in a terminal and prints each step.
+- **Plain commands run at once,** without Claude: "open Firefox", "close Firefox", "go to workspace 3", "full screen", "scroll down", "new tab", "go back", "undo", "louder", "next song".
+- **Write instead of speaking:** tap Super+Space while nothing runs, and a field opens on the screen. It is the same conversation, so you can speak, then write, then speak. The overview of the window has a field too, and `freefall talk --once "what is on the screen?"` does one request in a terminal and prints each step.
 
 It understands 25 European languages and answers in yours. Its own notes and questions are in German or English.
+
+### The icon in the bar
+
+`freefall bar install` puts it into the bar of DMS, on every monitor that shows the bar. Each state has its own shape as well as its own colour:
+
+| State | What it means |
+|---|---|
+| Microphone | Ready. It listens for its name. |
+| Keyboard | Ready, but it hears you only while you hold the key. |
+| Moving bars | It hears you right now. |
+| Thinking, working | It understood you and is at it. |
+| Question | It needs a yes or no. |
+| Crossed-out microphone | You muted it. |
+| Crossed-out ear, or a phone | It cannot hear: the microphone is gone or silent, or a call is running. |
+| Warning | The last request failed. Click for the reason. |
+| Off | freefall is not running. |
+
+A click mutes it, or starts it when it is off; while it works or has a problem, a click shows what is going on. A right click opens the settings. The icon follows freefall without polling, and turns to *off* by itself if freefall crashes. Muting survives a restart.
+
+Before it changes the settings of DMS, the command keeps a copy of them. It adds one entry and leaves the rest of the file as it was. `freefall bar remove` takes the entry out again, `freefall bar status` says how things are.
+
+### Answers on the screen
+
+Ask about what you see, and the answer appears on the monitor you work on, with headings, lists and code if it needs them. "Show me where I change my password" draws a circle, a box, an arrow or a note at the right place.
+
+The text never takes the keyboard away from your app, and clicks go through everything but the card itself. A long answer scrolls. Close it with Esc, with a click on the cross, or by saying "hide that"; the next request replaces it. It is hidden for the moment a screenshot is taken, so Claude never sees its own answers.
+
+`freefall app` has a demonstration under System that shows all of this without looking at your screen or using your microphone.
+
+### Windows and workspaces
+
+freefall talks to Hyprland directly for these, so no key is pressed and nothing depends on which window is in front:
+
+- "Close Spotify", "close this window", "close everything on workspace 3". Windows are closed the way their own button does it, so an app can still ask whether to save. It is ended by force only if you say so.
+- "Go to workspace 3", "send this to workspace 2", "bring the files here", "switch to Firefox".
+- "Full screen", "make it wider", "let it float", "put it on the left", "minimise it", "go to the other monitor".
+- "Lock the screen", "log out", "shut down": only when you said just that, with the name.
+
+Claude also knows your Hyprland configuration in short: your keys, workspaces, window rules and monitors, and which windows are open. It is read from the running Hyprland and renewed when you change the configuration, so "do what Super+E does" and "which key closes a window?" work without a look at the screen. freefall never closes itself or the bar.
 
 ### When it asks
 
@@ -308,6 +353,7 @@ For each kind of step there is a setting: signing in, sending and posting, delet
 | What you say | First step | Done |
 |---|---:|---:|
 | "Scroll down", "open Firefox" | 0.2 s | 0.2 s |
+| "Go to workspace 3", "close Firefox" | under 0.1 s | under 0.1 s |
 | "Click Save" | 0.7 to 0.9 s | about 2 s |
 | "When is the first assignment due?", answered from the screen | | 1.2 to 1.9 s |
 | "Go to the course page, log in with the saved password and open Physics": five pages, each 0.6 s slow | 1.2 s | 13 s |
@@ -342,8 +388,14 @@ All of them are in the window, and in `~/.config/freefall/config.toml`. A change
 | `display` | `0` | The monitor it looks at. `0`: the one under the pointer, and wherever a window it opened shows up. |
 | `max_edge` | `1280` | How many pixels wide the screenshot of a monitor 1920 wide is. A wider monitor gets a wider one (3840×1200: about 2040), so that small print stays readable. |
 | `exclude_bundle_ids` | `[]` | Window classes to black out in screenshots, on top of the password managers. |
-| `talk_notes` | `true` | The small notes at the top right. |
-| `talk_messages` | `"all"` | Answers as notifications: `"all"`, `"problems"` or `"none"`. |
+| `talk_early` | `true` | Harmless first steps, such as opening an app, run while you are still speaking. |
+| `talk_review_s` | `0` | Seconds to wait before something is sent, posted or deleted without a question. Esc, "stop" or your hand on the mouse still prevents it. `0` does not wait. |
+| `talk_desk_knowledge` | `true` | Claude gets your Hyprland config along: keys, workspaces, window rules. |
+| `talk_overlay` | `true` | Answers and drawings on the screen. Needs the icon in the bar (`freefall bar install`). |
+| `talk_text_color`, `talk_text_background` | `""` | Colours of that text, as `"#rrggbb"`. Empty: those of the desktop's theme. |
+| `talk_mouse_speed` | `"instant"` | `"instant"` jumps, `"fast"` glides in about 0.12 s, `"natural"` in about 0.35 s; a longer way takes longer. |
+| `talk_notes` | `true` | Small notes at the top right, where the bar or the answers on the screen are missing. |
+| `talk_messages` | `"problems"` | Answers as notifications when they are not on the screen: `"all"`, `"problems"` or `"none"`. |
 
 ### What it does with your data
 
@@ -351,6 +403,7 @@ All of them are in the window, and in `~/.config/freefall/config.toml`. A change
 - **While it listens for its name** the microphone stays on, and your desktop shows it as in use. The beginning of whatever is said nearby, 1.6 seconds at most, becomes text on this computer. If it does not start with the name, it is dropped there and then.
 - **What follows the name** goes to Anthropic as text, through your Claude Code. So does what is said within 8 seconds after an answer and 4 seconds after your own words. Claude is told to ignore what is not meant for it, but it has been sent. `talk_followup_s = 0` turns that off.
 - **Screenshots** of the monitor it works on go to Anthropic too, a few per request, and count towards your plan. To save time, one may be taken at a pause while somebody speaks nearby. It stays in memory and is dropped if the words were not for freefall.
+- **Your Hyprland configuration in short, and the titles of your open windows,** go to Anthropic with your requests. Windows of password managers and those in `exclude_bundle_ids` are left out, and commands that contain a password or token are not sent. `talk_desk_knowledge = false` keeps the configuration here.
 - **Password managers and password prompts** are painted black, by the class of their window. A password shown in a browser or a terminal is not recognised, so do not use it with one on screen.
 - **A muted microphone** is switched on when it starts to listen for the name. Mute it later and it stays muted, and so does freefall. With the key alone it is on only while the key is held, also if freefall crashes. While another program records, freefall does not listen for its name, and it never switches on a microphone you muted for a call.
 - **Your keyboard** is read only while the key is held or a request runs. Which key you press is not looked at, apart from Esc and Return.
@@ -364,6 +417,7 @@ All of them are in the window, and in `~/.config/freefall/config.toml`. A change
 - "Freefall" is understood well. Other names may be written in odd ways: practise yours in the window.
 - The microphone of a closed laptop sits next to the fan. freefall tells your voice from that noise and from typing, at any level, but a voice no louder than the fan is misheard about one time in three. Loud music or a film in the room can hide the name too. Open the lid, or pick another input device.
 - Every look at the screen is one question to Claude, about a second. Products with a model that watches live video react faster within a page.
+- The icon and the answers on the screen need DMS. Other bars, such as Waybar, are not supported yet.
 - Hyprland only. Sway and KDE do not offer everything it needs. Emoji cannot be typed.
 
 ## Live mode (preview)
@@ -700,6 +754,20 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - More models in the benchmarks. [BENCHMARKS.md](BENCHMARKS.md) has task success and median task time for three planners and the offline speed tests, with the raw runs; the Anthropic, Gemini, ChatGPT and Ollama routes are not measured yet.
 
 ## Changelog
+
+**27 Dec 2026: 0.6.0** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
+
+- New: an icon in the bar of DMS shows on every monitor whether it hears you, thinks, works, asks or is muted. A click mutes it. `freefall bar install` sets it up. The small notes at the side are gone where the icon is.
+- New: answers on the screen, and circles, boxes, arrows and notes drawn on what you ask about. Esc or a word closes them.
+- New: closing apps, workspaces, moving and arranging windows, monitors, lock and shut down, straight through Hyprland. The plain ones run at once, without Claude.
+- New: Claude knows your Hyprland configuration in short and which windows are open.
+- New: a tap on Super+Space opens a field to write in, in the same conversation. "Forget everything" starts over.
+- New: settings for a pause before sending or deleting, for the speed of the pointer and for the colours of the answers, and a demonstration.
+- Changed: harmless first steps run while you are still speaking.
+- Changed: answers are on the screen, so `talk_messages` is now `"problems"` by default.
+- Changed: listening for the name needs much less of the processor.
+- Fixed: "close Firefox" could press a key that does something else in your configuration.
+- Fixed: no screenshot was possible while a scratchpad or a named workspace was open.
 
 **27 Dec 2026: 0.5.0** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
 
