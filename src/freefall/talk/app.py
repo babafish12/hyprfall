@@ -36,7 +36,7 @@ from ..safety.acting import AgentActing, acting
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from . import agent as claude
-from . import bar, consent, desk, prompt, settings
+from . import bar, consent, desk, open_windows, prompt, settings
 from . import screen as ui
 from .control import Control
 from .demo import demo
@@ -296,6 +296,7 @@ class Talk:
             from ..capture.linux import GrimBackend
 
             self._capture = GrimBackend(self.cfg.exclude_bundle_ids)
+        open_windows.hide(self.cfg.exclude_bundle_ids)
         if self._make_backend is None:
             from ..act.linux import WaylandBackend
 
@@ -791,13 +792,18 @@ class Talk:
             job.add(words, unsure)
         elif hypr.locked():
             pass
-        elif (found := self._quick(words)) is not None:
+        elif (found := self._quick(words)) is not None and not (unsure and found.desk == "close"):
+            # "Mach das Fenster zu" without the name may be about the one in the wall.
             self._later(self._quickly(words, found, unsure))
         else:
             self._begin(Job(words, unsure=unsure), view)
 
     def _quick(self, words: str) -> Quick | None:
-        return quick(words) if self.cfg.talk_quick else None
+        found = quick(words) if self.cfg.talk_quick else None
+        if found is not None and found.desk and (kind := desk.kind(found.desk)):
+            if consent.must_ask(getattr(self.cfg, f"talk_ask_{kind}"), kind, found.desk, [words]):
+                return None  # they want to be asked: Claude's way does that
+        return found
 
     async def _stop_said(self) -> None:
         self.overlay.clear()

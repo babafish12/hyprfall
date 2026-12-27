@@ -36,6 +36,7 @@ from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from ..types import DisplayGeometry, Frame
 from . import consent
+from .desk import kind as desk_kind
 from .lines import VERBS, Mark, Show, Step
 
 TOOK_OVER = "the user took over with the mouse or keyboard"
@@ -583,6 +584,8 @@ class Desktop:
     async def _tell_desk(self, what: str) -> str | None:
         if self._desk is None:
             return "`desk` does not exist here"
+        if not await self._may_desk(what):
+            return "the person said no" if not self.killswitch.stopped else "stopped"
         outcome = await self._desk(what)
         self._window = _front()
         if outcome.problem is None:
@@ -590,6 +593,20 @@ class Desktop:
             self.last = "desk"
             self._follow()
         return outcome.problem
+
+    async def _may_desk(self, what: str) -> bool:
+        """Closing windows and ending the session have a setting of their own."""
+        kind = desk_kind(what)
+        if not kind or not consent.must_ask(self.asks.get(kind, "unless_said"), kind, what, self.words):
+            return True
+        self._clear()
+        self.asking = True
+        try:
+            cmd = Command("desk", {}, f"desk {what}")
+            return await self._confirm(cmd, Verdict("confirm", f"desk {kind}"), what)
+        finally:
+            self.asking = self._touched = False
+            await self._hands_off()
 
     def _follow(self) -> None:
         """Another monitor may have the focus now."""
