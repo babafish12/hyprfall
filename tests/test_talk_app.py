@@ -4,6 +4,7 @@ back to the user."""
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ if sys.platform.startswith("linux"):
     from freefall.safety.acting import acting
     from freefall.talk import agent, app, desktop, hotkey, quick
     from freefall.talk.launch import APP_ID
+    from freefall.talk.quick import Quick
     from freefall.types import DisplayGeometry
 
     DISPLAY = DisplayGeometry(display_id=0, x=0, y=0, width_pt=100, height_pt=50, scale=1.0, is_main=True)
@@ -781,3 +783,187 @@ def test_the_log_never_has_the_words(service, capsys):
     asyncio.run(go())
     out = capsys.readouterr().out
     assert "2 words, first line" in out and "Moodle" not in out and "Geheim" not in out
+
+
+# --- the bar and the text on the screen
+
+
+class Watcher:
+    """What draws on the screen: hides at once and remembers everything."""
+
+    def __init__(self, talk):
+        self.talk, self.got, self.up = talk, [], False
+        talk.overlay = app.Overlay(self.draw)
+        talk.overlay.on_typing = talk._typing
+        talk.overlay.attach()
+        self.got.clear()
+
+    def draw(self, message):
+        self.got.append(message)
+        if message["op"] == "hide":
+            self.up = False
+            asyncio.get_running_loop().call_soon(self.talk.overlay.received, {"do": "hidden", "id": message["id"]})
+        elif message["op"] in ("set", "unhide"):
+            self.up = True
+
+    @property
+    def cards(self):
+        return [m["card"]["text"] for m in self.got if m["op"] == "set" and m.get("card")]
+
+
+def test_an_answer_stands_on_the_screen_until_something_else_is_asked(service):
+    s = service(['show "Zehn Franken."', "circle 10 10 20 10 | hier", 'done ""'], ["click 1 1 | A", 'done "ok"'])
+
+    async def go():
+        w = Watcher(s.talk)
+        await s.write("was kostet das")
+        assert w.cards[-1] == "Zehn Franken." and w.up and s.talk.overlay.showing
+        assert not s.screen.messages and not [m for m in w.got if m["op"] == "toast"]
+        assert s.talk.history[0]["text"] == "Zehn Franken."
+        grab, seen = s.capture.grab, []
+        s.capture.grab = lambda *a: seen.append(w.up) or grab(*a)
+        await s.write("klick auf A")
+        assert seen and not any(seen)  # no picture ever has it on it
+        assert not s.talk.overlay.showing or [m for m in w.got if m["op"] == "toast"]
+        assert w.got[-1]["op"] == "toast" and w.got[-1]["text"] == "ok"
+
+    asyncio.run(go())
+
+
+def test_without_anything_to_draw_on_the_answer_is_a_message(service):
+    s = service(['show "Zehn Franken."', 'done ""'])
+    asyncio.run(s.write("was kostet das"))
+    assert s.screen.messages == [("Zehn Franken.", False)]
+
+
+@pytest.mark.parametrize("words", ["mach das weg", "danke", "stopp"])
+def test_the_answer_goes_away_by_voice(service, words):
+    s = service(['show "Zehn Franken."', 'done ""'])
+
+    async def go():
+        Watcher(s.talk)
+        await s.write("was kostet das")
+        await s.write(words)
+        assert not s.talk.overlay.showing and len(s.sent) == 1
+
+    asyncio.run(go())
+
+
+def test_the_bar_never_says_ready_when_nobody_can_be_heard(service):
+    s = service()
+
+    async def go():
+        t = s.talk
+        assert t.indicator() == "ready"
+        for mic_state, shown in (("none", "deaf"), ("in_call", "deaf"), ("muted", "deaf"), ("off", "starting")):
+            t._mic = (mic_state, "x")
+            assert t.indicator() == shown and not t.brief()["open"]
+        t._mic = ("on", "Mic")
+        t.ear.fed_at -= 60
+        assert t.indicator() == "deaf" and t.brief()["microphone"][1] == "no sound"
+        t.problems["claude"] = "gone"
+        assert t.indicator() == "problem"
+
+    asyncio.run(go())
+
+
+def test_mute_switches_the_microphone_off_and_survives_a_restart(service, monkeypatch):
+    s = service()
+
+    async def go():
+        ran = []
+
+        async def run(self):
+            ran.append(1)
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(app.mic.Stream, "run", run)
+        s.talk.mute(True)
+        assert s.talk._stream is None and s.talk.indicator() == "muted" and s.talk._muted_file.exists()
+        assert app.Talk(s.talk.cfg, speech=s.voice, screen=s.screen).muted
+        s.talk.mute(False)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert ran and s.talk.indicator() == "starting" and not s.talk._muted_file.exists()
+        s.talk._end("microphone")
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
+
+
+def test_the_bar_hears_of_every_change_at_once_and_takes_the_notes_place(service, tmp_path):
+    s = service(['done "ok"'])
+
+    async def go():
+        s.talk.control.path = Path("bar.sock")
+        await s.talk.control.start()
+        reader, writer = await asyncio.open_unix_connection("bar.sock")
+        writer.write(b'{"do":"watch","brief":true,"id":1}\n')
+        first = json.loads(await reader.readline())
+        assert first["answer"] == 1 and first["state"]["indicator"] == "ready"
+        await s.hear(300, "Freefall mach das", 900)
+        await s.over()
+        seen = []
+        while not seen or seen[-1][:2] != ("ready", True):
+            state = json.loads(await asyncio.wait_for(reader.readline(), 2))["state"]
+            seen.append((state["indicator"], state["open"]))
+        names = [n for n, _ in seen]
+        assert names[0] == "listening" and "working" in names
+        assert not s.screen.notes or all("Höre" not in n for n in s.screen.notes)
+        writer.close()
+        await until(lambda: not s.talk.control.in_bar)
+        await s.talk.control.stop()
+
+    asyncio.run(go())
+
+
+def test_who_types_a_follow_up_is_waited_for(service):
+    s = service([0.05, "click 1 1 | A", 'done "a"'], ["click 2 2 | B", 'done "b"'])
+
+    async def go():
+        Watcher(s.talk)
+        s.talk.say("mach A")
+        await until(lambda: s.talk._job and s.talk._job.run)
+        s.talk.overlay.received({"do": "typing", "on": True})
+        await asyncio.sleep(0.15)
+        assert not s.clicks
+        s.talk.say("nein B")
+        s.talk.overlay.received({"do": "typing", "on": False})
+        await s.over()
+        assert len(s.clicks) == 1 and "nein B" in s.sent[1]
+
+    asyncio.run(go())
+
+
+def test_forget_everything_begins_anew(service):
+    s = service(['done "a"'], ['done "b"'])
+
+    async def go():
+        await s.write("mach A")
+        assert s.talk.past and s.talk.history
+        await s.write("vergiss alles")
+        assert not s.talk.past and not s.talk.history and len(s.sent) == 1
+        await s.write("mach B")
+        assert len(s.claudes) == 2 and "mach A" not in s.sent[1]
+        s.talk._end("tidy")
+
+    asyncio.run(go())
+
+
+def test_a_window_is_closed_without_claude_and_claude_helps_if_that_fails(service, monkeypatch):
+    s, asked = service(['done "Welches Firefox?"']), []
+
+    async def run(args, *, said, unsure=False):
+        asked.append(args)
+        return app.desk.Outcome(None if len(asked) == 1 else "no window of it", "closed it")
+
+    monkeypatch.setattr(app.desk, "run", run)
+    monkeypatch.setattr(app, "quick", lambda words: Quick(desk='close "Firefox"'))
+
+    async def go():
+        await s.write("schliess Firefox")
+        assert asked == ['close "Firefox"'] and not s.sent and s.talk.history[0]["ok"]
+        await s.write("schliess Firefox")
+        assert len(s.sent) == 1 and "no window of it" in s.sent[0]
+
+    asyncio.run(go())
