@@ -24,14 +24,12 @@ Item {
     function _take(order) {
         switch (order.op) {
         case "set":
-            const empty = !order.card && !order.marks?.length;
-            if (!empty && stage.content === null)
-                Hyprland.refreshMonitors(); // the bar may have moved since
-            stage.wanted = order.screen ?? "";
-            stage.content = empty ? null : order;
+            _next = order.card || order.marks?.length ? order : null;
+            Qt.callLater(_show);
             break;
         case "clear":
-            stage.content = null;
+            _next = null;
+            Qt.callLater(_show);
             strip.caption = null;
             break;
         case "toast":
@@ -77,6 +75,18 @@ Item {
         }
     }
 
+    // Paragraphs and marks often come several at once. They are drawn together,
+    // and a "hide" that follows does not have to wait for each of them.
+    property var _next: null
+
+    function _show() {
+        if (_next && stage.content === null)
+            Hyprland.refreshMonitors(); // the bar may have moved since
+        if (_next)
+            stage.wanted = _next.screen ?? "";
+        stage.content = _next;
+    }
+
     readonly property bool _clean: stage.clean && strip.clean
     on_CleanChanged: _answer()
 
@@ -106,7 +116,8 @@ Item {
     // Everything they have on the screen belongs to a service that runs.
     function _nothing() {
         _hiding = 0;
-        stage.content = null;
+        _next = null;
+        _show();
         strip.caption = null;
         _close();
         stage.hidden = strip.boxHidden = strip.captionHidden = false;
@@ -158,7 +169,8 @@ Item {
         there: !wanted || Quickshell.screens.some(screen => screen.name === wanted)
         taken: strip.open && strip.screen === screen ? strip.taken : null
         onDismissed: {
-            content = null;
+            root._next = null;
+            root._show();
             link.send({
                 "do": "dismissed"
             });

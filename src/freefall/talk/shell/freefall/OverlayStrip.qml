@@ -23,7 +23,7 @@ PanelWindow {
         "x": Math.round(((screen?.width ?? width) - box.width) / 2),
         "y": 0,
         "w": box.width,
-        "h": ((screen?.height ?? 0) > 0 ? _bar : 0) + box.y + box.height + Theme.spacingM
+        "h": _bar + box.y + box.height + Theme.spacingM
     } : null
     readonly property real _bar: Hyprland.monitorFor(screen)?.lastIpcObject?.reserved?.[1] ?? Theme.barHeight
 
@@ -43,7 +43,20 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "freefall:strip"
     // Also while hidden: what they type then must not land in an app.
-    WlrLayershell.keyboardFocus: _typing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: _typing && !_letting ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // The popout with the button for the box is still closing when that opens,
+    // and then leaves the keyboard to the app behind it. To be able to ask for
+    // it again, it has to be let go of for a moment.
+    property bool _letting: false
+
+    Timer {
+        interval: root._letting ? 40 : 150
+        repeat: true
+        running: box.waiting
+        onRunningChanged: root._letting = running && box.had
+        onTriggered: root._letting = !root._letting
+    }
 
     // Who clicks into an app wants to write there, but the compositor leaves
     // the keyboard here. So it is asked to tell about clicks, which reach the
@@ -97,6 +110,7 @@ PanelWindow {
         width: 600
         opacity: root._box ? 1 : 0
         enabled: root.open
+        moving: away.running
     }
 
     Rectangle {
