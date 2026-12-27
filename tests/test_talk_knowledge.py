@@ -347,6 +347,8 @@ def test_nothing_is_open_when_hyprland_does_not_say(monkeypatch):
     assert k.Knowledge().live() == ""
     monkeypatch.setattr(hypr, "request", lambda text: '[{"class": 3}, 4]')
     assert k.Knowledge().live() == ""
+    monkeypatch.setattr(k, "now", lambda: 1 / 0)  # whatever else it may be
+    assert k.Knowledge().live() == ""
 
 
 # --- kept up to date

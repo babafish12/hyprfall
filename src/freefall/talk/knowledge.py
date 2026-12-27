@@ -225,10 +225,11 @@ class Knowledge:
         return self._built.is_set()
 
     def live(self) -> str:
-        """What is open right now. "" when Hyprland does not say."""
+        """What is open right now. "" when Hyprland does not say: no request
+        waits or fails because of this."""
         try:
             return now()
-        except (hypr.HyprlandError, AttributeError, KeyError, TypeError, ValueError):
+        except Exception:
             return ""
 
     async def _build(self) -> None:
