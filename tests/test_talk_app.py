@@ -967,3 +967,17 @@ def test_a_window_is_closed_without_claude_and_claude_helps_if_that_fails(servic
         assert len(s.sent) == 1 and "no window of it" in s.sent[0]
 
     asyncio.run(go())
+
+
+def test_what_went_wrong_at_once_stays_on_the_screen(service):
+    s = service()
+    s.capture.fails = True
+
+    async def go():
+        w = Watcher(s.talk)
+        await s.write("scroll runter")
+        assert not s.talk.history[0]["ok"]
+        shown = [m["op"] for m in w.got if m["op"] in ("set", "toast", "clear")]
+        assert shown and shown[-1] != "clear"
+
+    asyncio.run(go())

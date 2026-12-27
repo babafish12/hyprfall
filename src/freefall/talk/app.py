@@ -940,9 +940,9 @@ class Talk:
         waited = {"done": time.monotonic() - t0}
         log(f"{len(said.split())} words, at once, {_times(waited)}")
         self._remember(result, [found.what], waited)
+        self.overlay.clear()  # first: what went wrong is shown there too
         if not result.ok:
             await self._show(result)
-        self.overlay.clear()
         if self._streaming and self.cfg.talk_followup_s > 0:
             self._open_for(self.cfg.talk_followup_s)
         return result

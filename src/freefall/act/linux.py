@@ -72,6 +72,7 @@ NO_MODS: frozenset[str] = frozenset()
 SUBPIXELS = 64  # a move is sent in 1/64 pixel, so it lands on the exact one
 REACH_PX = 2.0  # how far off the pointer may be read back
 CLICK_S = 0.02  # a button stays down at least this long
+DOUBLE_S = 0.5  # so close together, two clicks are one double click
 # How long the pointer is on its way over GLIDE_PX, by `glide`; what is not in
 # here jumps. A longer way takes longer, up to GLIDE_MAX times that.
 GLIDE_S = {"fast": 0.12, "natural": 0.35}
@@ -205,6 +206,8 @@ class WaylandBackend:
         if e.x is not None and e.y is not None:
             if e.kind == "mouse_drag" and self.glide in DRAG_STEPS:
                 self._drag_on(e.x, e.y, DRAG_STEPS[self.glide])
+            if e.kind in ("mouse_down", "scroll"):
+                self._nudge(e.x, e.y)
             try:
                 self._move(e.x, e.y)
             except InputError:
@@ -226,6 +229,16 @@ class WaylandBackend:
                 for _ in range(clicks):
                     self._pointer.wheel(axis, 1 if lines > 0 else -1)
                     time.sleep(WHEEL_GAP_S)
+
+    def _nudge(self, x: float, y: float) -> None:
+        """Hyprland looks for the window under the pointer when it moves. If
+        something above has just gone while it rested here, a click would be
+        lost, so it moves a pixel away first."""
+        if time.monotonic() - self._button_at < DOUBLE_S:
+            return  # the second half of a double click
+        at, desktop = hypr.cursor(), _desktop()
+        if abs(at[0] - x) < 1 and abs(at[1] - y) < 1:
+            self._put(x - 1 if x > desktop[0] else x + 1, y, desktop)
 
     def _drag_on(self, x: float, y: float, steps: int) -> None:
         (x0, y0), desktop = hypr.cursor(), _desktop()

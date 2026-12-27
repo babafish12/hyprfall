@@ -128,7 +128,7 @@ def desk(monkeypatch):
     def cursor():
         if state["cursor"] is not None:
             return state["cursor"]
-        x, y, w, h = next(g for g in reversed(compositor.got) if g[0] == "move")[1:]
+        x, y, w, h = next((g for g in reversed(compositor.got) if g[0] == "move"), (0, 0, 0, 1, 1))[1:]
         return x / w * 1920, y / h * 1200
 
     monkeypatch.setattr(hypr, "cursor", cursor)
@@ -150,6 +150,24 @@ def test_a_click_moves_there_and_presses_the_button(desk):
     moves = [g for g in desk.compositor.got if g[0] == "move"]
     assert moves[0] == ("move", 640.5 * 64, 400 * 64, 1920 * 64, 1200 * 64)
     assert [g for g in desk.compositor.got if g[0] == "button"] == [("button", 0x110, 1), ("button", 0x110, 0)]
+
+
+def test_a_pointer_that_is_there_already_moves_a_pixel_before_it_clicks_or_scrolls(desk):
+    def moves():
+        got = [g[1] / 64 for g in desk.compositor.got if g[0] == "move"]
+        desk.compositor.got.clear()
+        return got
+
+    desk.post(OSEvent("mouse_move", 640, 400))
+    moves()
+    desk.state["cursor"] = (640.0, 400.0)
+    desk.post(OSEvent("scroll", 640, 400, dy=-1))
+    assert moves() == [639, 640]
+    desk.post(OSEvent("mouse_down", 640, 400))
+    assert moves() == [639, 640]
+    desk.post(OSEvent("mouse_up", 640, 400))
+    desk.post(OSEvent("mouse_down", 640, 400))  # a double click stays where it is
+    assert 639 not in moves()
 
 
 def test_nothing_is_clicked_when_the_pointer_is_held_elsewhere(desk):
