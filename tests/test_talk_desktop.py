@@ -4,9 +4,11 @@ shares the desk with the user, and what ends a request for good."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import sys
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw
@@ -15,8 +17,24 @@ import brain_host
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 
+# So short that nobody waits long for a test in which time really passes.
+QUICK = {
+    "SETTLE_FIRST_S": 0,
+    "SETTLE_POLL_S": 0.005,
+    "STILL_S": 0.02,
+    "STILL_SMALL_S": 0.03,
+    "BLANK_MAX_S": 0.2,
+    "QUIET_S": 0.05,
+    "HANDS_OFF_S": 0.08,
+    "QUIET_MAX_S": 0.4,
+    "BACK_S": 0.2,
+    "WATCH_EVERY_S": 0.01,
+    "SHOWS_WITHIN_S": {"open": 0.3, "press": 0.1, "click": 0.1, "": 0.15},
+}
+
 if sys.platform.startswith("linux"):
     from freefall import _hyprland as hypr
+    from freefall.act import interrupt
     from freefall.act.interrupt import UserInputMonitor
     from freefall.act.open_linux import Opened
     from freefall.commands import parse_line
@@ -24,12 +42,13 @@ if sys.platform.startswith("linux"):
     from freefall.safety.gate import SafetyGate
     from freefall.safety.killswitch import KillSwitch
     from freefall.talk import desktop as d
-    from freefall.talk.lines import Step
+    from freefall.talk.lines import Clear, Step
     from freefall.talk.words import Words
     from freefall.types import DisplayGeometry
 
     DISPLAY = DisplayGeometry(display_id=0, x=0, y=0, width_pt=1280, height_pt=800, scale=1.0, is_main=True)
     SECOND = replace(DISPLAY, display_id=1, x=1280, width_pt=1000, height_pt=500, is_main=False)
+    AS_IT_IS = {name: getattr(d, name) for name in QUICK}
 
 
 class Backend:
@@ -77,23 +96,14 @@ class Screen:
 
 @pytest.fixture
 def make(monkeypatch):
-    for name, value in {
-        "SETTLE_FIRST_S": 0,
-        "SETTLE_POLL_S": 0.005,
-        "STILL_S": 0.02,
-        "STILL_SMALL_S": 0.03,
-        "BLANK_MAX_S": 0.2,
-        "QUIET_S": 0.05,
-        "HANDS_OFF_S": 0.08,
-        "QUIET_MAX_S": 0.4,
-        "BACK_S": 0.2,
-        "WATCH_EVERY_S": 0.01,
-        "SHOWS_WITHIN_S": {"open": 0.3, "press": 0.1, "click": 0.1, "": 0.15},
-    }.items():
+    for name, value in QUICK.items():
         monkeypatch.setattr(d, name, value)
     brain_host.as_brain_host(monkeypatch, "linux")
     front = {"address": "0xa", "class": "app", "title": "Window", "at": [0, 0], "size": [1280, 800]}
     monkeypatch.setattr(hypr, "active_window", lambda: dict(front))
+    monkeypatch.setattr(hypr, "visible_windows", lambda: [dict(front)])
+    monkeypatch.setattr(hypr, "query", lambda what: [dict(front)])
+    monkeypatch.setattr(hypr, "locked", lambda: False)
     monkeypatch.setattr(hypr, "layers", lambda: {"bar"})
     monkeypatch.setattr(hypr, "cursor", lambda: (5.0, 5.0))
     monkeypatch.setattr(hypr, "focus_window", lambda address: front.update(address=address))
@@ -112,6 +122,31 @@ def make(monkeypatch):
         return desk
 
     return build
+
+
+@pytest.fixture
+def clock(make, monkeypatch):
+    """Time that passes only while somebody sleeps. A minute takes none, so all
+    of it lasts as long as it does, and a busy computer makes no difference."""
+    for name, value in AS_IT_IS.items():
+        monkeypatch.setattr(d, name, value)
+
+    class Clock:
+        now = 1000.0
+
+        def monotonic(self):
+            return self.now
+
+    clock, sleep = Clock(), asyncio.sleep
+
+    async def passes(seconds):
+        clock.now += seconds
+        await sleep(0)
+
+    for module in (d, interrupt):
+        monkeypatch.setattr(module, "time", clock)
+    monkeypatch.setattr(asyncio, "sleep", passes)
+    return clock
 
 
 async def steps(desk, *lines):
@@ -260,7 +295,7 @@ def test_unsaved_work_is_thrown_away_only_when_they_say_so(make, request_, on, a
 # --- looking
 
 
-def test_a_look_waits_for_the_change_and_until_it_is_at_rest(make):
+def test_a_look_waits_for_the_change_and_until_it_is_at_rest(make, clock):
     desk = make()
     white, grey, page = (Image.new("RGB", (1280, 800), c) for c in ("white", "grey", "navy"))
     ImageDraw.Draw(page).rectangle((100, 300, 900, 600), fill="white")
@@ -276,7 +311,7 @@ def test_a_look_waits_for_the_change_and_until_it_is_at_rest(make):
     assert seen.changed and seen.still and desk._image is page
 
 
-def test_an_empty_page_is_waited_for_but_not_forever(make):
+def test_an_empty_page_is_waited_for_but_not_forever(make, clock):
     desk = make()
     empty = Image.new("RGB", (1280, 800), "white")
     page = empty.copy()
@@ -284,25 +319,32 @@ def test_an_empty_page_is_waited_for_but_not_forever(make):
 
     async def go(pages):
         await desk.run(Step("click 640 400", "Next"))
-        desk.screen.pages, t0 = pages, time.monotonic()
+        desk.screen.pages, t0 = pages, clock.now
         await desk.look()
-        return time.monotonic() - t0
+        return clock.now - t0
 
-    assert asyncio.run(go([empty] * 15 + [page])) < 1 and desk._image is page
-    assert 0.2 <= asyncio.run(go([empty])) < 1  # it is just empty
+    assert asyncio.run(go([empty] * 15 + [page])) < 1.6 and desk._image is page
+    assert 2 <= asyncio.run(go([empty])) < 3  # it is just empty
 
 
-def test_a_browser_tab_without_a_title_is_still_loading(make):
+def test_a_browser_tab_without_a_title_is_still_loading(make, clock):
     desk = make()
+    grab = desk.screen.grab
 
     async def go():
         await desk.run(Step("press return", "address bar"))
-        desk.front["title"], t0 = "Untitled - Chromium", time.monotonic()
-        asyncio.get_running_loop().call_later(0.1, desk.front.update, {"title": "Moodle - Chromium"})
-        await desk.look()
-        return time.monotonic() - t0
+        desk.front["title"], t0 = "Untitled - Chromium", clock.now
 
-    assert 0.1 <= asyncio.run(go()) < 0.25
+        def grabbed(display, edge):
+            if clock.now >= t0 + 1:
+                desk.front["title"] = "Moodle - Chromium"
+            return grab(display, edge)
+
+        desk.screen.grab = grabbed
+        await desk.look()
+        return clock.now - t0
+
+    assert 1 <= asyncio.run(go()) < 1.5
 
 
 def test_nothing_new_is_said_and_an_enlarged_part_comes_along(make):
@@ -353,6 +395,520 @@ def test_freefalls_own_note_is_never_in_the_picture(make):
     assert desk.asked and seen and not any(seen)
 
 
+# --- waiting for something slow
+
+
+class Later(Screen):
+    """`shows(t)` is what stands on it after t seconds; `at`: when it was looked at."""
+
+    def __init__(self, clock, shows):
+        super().__init__()
+        self.clock, self.shows, self.start, self.at = clock, shows, clock.now, []
+
+    def grab(self, display, max_edge):
+        self.at.append(self.clock.now - self.start)
+        return self.shows(self.at[-1])
+
+
+def terminal(lines=1, cursor=False, bar=0):
+    """So many lines of text, a cursor, and a bar that is so long."""
+    image = Image.new("RGB", (1280, 800), "black")
+    draw = ImageDraw.Draw(image)
+    for n in range(lines):
+        draw.rectangle((20, 450 + 16 * n, 220, 460 + 16 * n), fill="white")
+    if cursor:
+        draw.rectangle((20, 450 + 16 * lines, 28, 464 + 16 * lines), fill="white")
+    if bar:
+        draw.rectangle((300, 460, 300 + 8 * bar, 470), fill="white")
+    return image
+
+
+@pytest.fixture
+def slow(watched, clock):
+    """A desktop on which things take their time."""
+
+    def build(shows, *args, **more):
+        desk, _ = watched(*args, **more)
+        desk.saw(d.View(DISPLAY, shows(0), "0xa", frozenset({"bar"})))
+        desk.screen = Later(clock, shows)
+        return desk
+
+    return build
+
+
+def waits(desk, seconds, times=1):
+    """What came of so many looks in a row, each in so many seconds."""
+
+    async def go():
+        return [await desk.look(seconds) for _ in range(times)]
+
+    return asyncio.run(go())
+
+
+def test_a_wait_takes_as_long_as_claude_wants_while_nothing_happens(slow):
+    desk = slow(lambda t: terminal(cursor=int(t) % 2 == 0))
+    [seen] = waits(desk, 20)
+    assert 20 <= seen.waited < 20.5 and not seen.changed and seen.still and not desk.waiting
+    assert 15 <= len(desk.screen.at) <= 30, "about one picture in a second"
+
+
+def test_a_wait_is_over_once_it_has_happened_and_is_at_rest(slow):
+    desk = slow(lambda t: terminal(2 if t < 7 else 5, cursor=int(t) % 2 == 0))
+    [seen] = waits(desk, 30)
+    assert 8 <= seen.waited < 10 and seen.changed
+    desk = slow(lambda t: terminal(1 if t == 0 else 4))
+    [seen] = waits(desk, 30)
+    assert seen.waited < 3, "it had happened before the wait began"
+
+
+def test_what_goes_on_moving_is_waited_for(slow, clock):
+    desk = slow(lambda t: terminal(2 if t < 3 else 3, bar=min(int(t), 15)))
+    [seen] = waits(desk, 30)
+    assert 16 <= seen.waited < 18
+    film = itertools.cycle(range(20))
+    desk = slow(lambda t: terminal(next(film)))
+    [seen] = waits(desk, 20)
+    assert 20 <= seen.waited < 20.5 and not seen.still
+    assert clock.now - 1000 - 18 - 20 < 4, "and it does not keep the picture for Claude waiting as well"
+
+
+@pytest.mark.parametrize("answer", [False, True])
+def test_an_empty_page_is_not_what_it_waits_for(slow, answer):
+    """Not even with an answer of its own on top of it."""
+    up = []
+
+    async def hide():
+        up.clear()
+
+    def shows(t):
+        image = terminal() if t == 0 else Image.new("RGB", (1280, 800), "white")
+        if t >= 9:
+            ImageDraw.Draw(image).rectangle((100, 300, 700, 600), fill="navy")
+        if answer and up:
+            ImageDraw.Draw(image).rectangle((800, 450, 1200, 700), fill="black")
+        return image
+
+    desk = slow(shows, hide=hide, resting=lambda: up.append(True))
+    [seen] = waits(desk, 30)
+    assert 9 <= seen.waited < 12 and seen.changed
+
+
+def test_who_waits_again_and_again_waits_until_it_is_quiet_for_longer(slow):
+    """An installation has something new to say every four seconds. Every look costs a picture."""
+    desk = slow(lambda t: terminal(int(t / 4) % 20 + 1))
+    took = [seen.waited for seen in waits(desk, 30, 4)]
+    assert took[0] < 7 and took[1] < 9 and all(30 <= each < 30.5 for each in took[2:])
+
+    async def then():
+        await desk.run(Step("press return", "Terminal"))
+        return await desk.look(30)
+
+    assert asyncio.run(then()).waited < 7, "after a step it starts anew"
+
+
+def test_the_end_of_what_never_paused_is_noticed_at_once_however_long_it_took(slow):
+    desk = slow(lambda t: terminal(int(min(t, 100)) % 20 + 1))
+    took = [seen.waited for seen in waits(desk, 30, 4)]
+    assert all(30 <= each < 30.5 for each in took[:3]) and took[3] < 13
+
+
+def test_after_a_step_that_did_nothing_the_wait_is_short(slow):
+    desk = slow(lambda t: terminal(cursor=int(t) % 2 == 0))
+
+    async def after_a_step():
+        await desk.run(Step('type "yay"', "Field"))
+        return await desk.look(30)
+
+    assert 5 <= asyncio.run(after_a_step()).waited < 7
+    desk = slow(lambda t: terminal(cursor=int(t) % 2 == 0, bar=int(t / 2)))  # it is slow, but it is at work
+    assert asyncio.run(after_a_step()).waited >= 30
+
+
+def test_the_sign_in_the_bar_is_no_reason_to_look(slow):
+    def shows(t, place=(900, 10, 1100, 60)):
+        image = terminal()
+        if t > 2:
+            ImageDraw.Draw(image).rectangle(place, fill="white")
+        return image
+
+    assert waits(slow(shows), 10)[0].waited >= 10
+    [seen] = waits(slow(lambda t: shows(t, (400, 80, 900, 300))), 10)
+    assert seen.waited < 5, "right below it a dialog can come up"
+
+
+def test_everything_may_be_up_while_it_waits_and_nothing_is_in_the_picture_for_claude(slow):
+    log = []
+
+    async def hide():
+        log.append("hide")
+
+    def shows(t):
+        log.append("look")
+        return terminal()
+
+    desk = slow(lambda t: terminal(), hide=hide, resting=lambda: log.append("up"))
+    desk.screen.shows = shows
+    waits(desk, 10)
+    assert log[0] == "up" and log.count("up") == 1
+    after = "".join(what[0] for what in log[1:])
+    assert after.startswith("l" * 10) and after.lstrip("l").replace("hl", "") == ""
+
+
+def test_an_answer_that_is_up_is_nothing_that_has_happened(slow):
+    """It is back once the wait begins, and goes by itself in the middle of it."""
+    up, hidden, in_sight = [], [], []
+
+    async def hide():
+        hidden.append(desk.waiting)
+        up.clear()
+
+    def shows(t):
+        image = terminal(2 if t < 20 else 5)
+        if up and t < 12:
+            ImageDraw.Draw(image).rectangle((800, 450, 1200, 700), fill="white")
+        if 4 < t < 11:
+            in_sight.append(bool(up))
+        return image
+
+    desk = slow(shows, hide=hide, resting=lambda: up.append(True))
+    [seen] = waits(desk, 40)
+    assert 21 <= seen.waited < 23 and seen.changed
+    assert hidden.count(True) == 3 and all(in_sight), "hidden once for each, and back at once"
+
+
+def test_no_picture_is_taken_while_they_write_and_the_wait_goes_on(slow, clock):
+    desk = slow(lambda t: terminal(1 if t < 4 else 5))
+
+    async def go():
+        waiting = asyncio.create_task(desk.look(6))
+        while clock.now < 1002:
+            await asyncio.sleep(0)
+        desk.hold()
+        looks = len(desk.screen.at)
+        while clock.now < 1020:
+            await asyncio.sleep(0)
+        assert len(desk.screen.at) == looks and not waiting.done() and desk.waiting and desk.waits_for_user
+        desk.go_on()
+        return await waiting
+
+    assert 20 <= asyncio.run(go()).waited < 20.5
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("ends", [lambda desk: setattr(desk, "void", True), lambda desk: desk.stop("said")])
+def test_a_wait_ends_at_once_when_they_say_so(slow, clock, held, ends):
+    hidden = []
+
+    async def hide():
+        hidden.append(True)
+
+    desk = slow(lambda t: terminal(), hide=hide)
+
+    async def go():
+        waiting = asyncio.create_task(desk.look(30))
+        while clock.now < 1002:
+            await asyncio.sleep(0)
+        desk._held = held
+        await asyncio.sleep(0.1)
+        ends(desk)
+        t0, desk._held = clock.now, False
+        assert not hidden
+        seen = await waiting
+        assert clock.now - t0 < 0.7 and 2 <= seen.waited < 2.5
+        assert bool(hidden) != desk.killswitch.stopped, "after a stop nobody needs a picture any more"
+
+    asyncio.run(go())
+
+
+def test_they_can_use_the_computer_while_it_waits(slow, clock, monkeypatch):
+    desk = slow(lambda t: terminal(1 + int(t) % 9), stops_on_touch=True)
+    monkeypatch.setattr(d, "modifiers_down", lambda monitor: True)  # they never let go
+
+    async def go():
+        waiting = asyncio.create_task(desk.look(10))
+        while not waiting.done():
+            desk.monitor.handle("key_down", None, False)
+            desk.monitor.handle("mouse_move", None, False)
+            await asyncio.sleep(0)
+        return waiting.result()
+
+    seen = asyncio.run(go())
+    assert not desk.killswitch.stopped and seen.changed and clock.now - 1000 < 10 + d.PATIENCE_S + 2
+    desk.monitor.handle("key_down", 53, False)
+    assert desk.killswitch.reason == d.ESCAPE
+
+
+def test_their_hand_counts_again_once_the_next_step_has_begun(slow, monkeypatch):
+    desk = slow(lambda t: terminal(), stops_on_touch=True)
+    waits(desk, 5)
+    busy = [True, True, False]
+
+    def held(monitor):  # they are in the middle of something when the wait is over
+        if busy[0]:
+            monitor.handle("mouse_down", None, False)
+        return busy.pop(0) if len(busy) > 1 else busy[0]
+
+    monkeypatch.setattr(d, "modifiers_down", held)
+    assert "used the mouse" in act(desk, ("click 100 500", "A"))[0] and not desk.killswitch.stopped
+    waits(desk, 5)
+    desk.backend.on_event = lambda e: desk.monitor.handle("mouse_move", None, False)
+    act(desk, ("click 100 500", "A"))
+    assert desk.killswitch.reason == d.TOOK_OVER
+
+
+def test_a_page_that_has_moved_since_a_wait_gets_no_click(make, clock):
+    """Nobody has watched it while Claude was thinking."""
+    desk = make()
+
+    async def go():
+        await desk.look(1)
+        desk.screen.label = "Delete all"
+        assert "the screen has changed there" in await desk.run(Step("click 650 400", "Next"))
+        await desk.look()
+        assert not desk.backend.clicks and await desk.run(Step("click 650 400", "Next")) is None
+        await desk.look(1)
+        desk.screen.label = "Send"
+        assert await desk.run(Step("click 100 100", "Files")) is None, "it is somewhere else"
+        grabs = desk.screen.grabs
+        assert await desk.run(Step("click 650 400", "Next")) is None and desk.screen.grabs == grabs, "it has begun"
+
+    asyncio.run(go())
+
+
+@pytest.fixture
+def two(slow, clock, monkeypatch):
+    """A terminal in which something slow runs, and a window of theirs on
+    another workspace in which something changes after five seconds. `title(t)`
+    is what the terminal is called after so many seconds, None once it is
+    closed, and `front(t)` which of the two is in front."""
+
+    def build(title=lambda t: "yay", front=lambda t: "0xa" if t < 2 else "0xb", hands=True, seen=None, **more):
+        desk = slow(lambda t: terminal(1 if t < 5 else 4), **more)
+        start, desk.front = clock.now, "0xa"
+
+        def windows():
+            t = clock.now - start
+            if hands and front is not None and front(t) != desk.front:
+                desk.monitor.handle("key_down", None, False)
+            desk.front = front(t) if front is not None else desk.front
+            there = {"0xa": {"class": "kitty", "title": title(t)}, "0xb": {"class": "firefox", "title": "News"}}
+            return {name: {"address": name, **each} for name, each in there.items() if each["title"] is not None}
+
+        monkeypatch.setattr(hypr, "active_window", lambda: windows().get(desk.front))
+        monkeypatch.setattr(hypr, "visible_windows", lambda: [windows()[at] for at in seen or [desk.front]])
+        monkeypatch.setattr(hypr, "query", lambda what: list(windows().values()))
+        desk.saw(d.View(DISPLAY, terminal(), "0xa", frozenset({"bar"})))
+        return desk
+
+    return build
+
+
+GONE = "They are working in another window now. The one you wait for, 'yay' (kitty),"
+
+
+@pytest.mark.parametrize(
+    "title, least, about",
+    [
+        (lambda t: "yay", 30, "is not on the screen. Its title is still the same. Leave their window in front"),
+        (lambda t: "yay" if t < 12 else "~", 12, "is not on the screen. Its title is now '~'. Leave their window"),
+        (lambda t: "yay" if t < 2 else f"{min(int(t), 17)} of 17", 17, "Its title is now '17 of 17'."),
+        (lambda t: "yay" if t < 1.5 else "~", 2, "Its title is now '~'."),  # right before they went
+        (lambda t: "yay" if t < 12 else None, 12, "has been closed. Leave theirs alone."),
+    ],
+)
+def test_what_moves_in_their_own_window_is_not_what_it_waits_for(two, title, least, about):
+    [seen] = waits(two(title), 30)
+    assert least <= seen.waited < least + 3 and seen.about.startswith(GONE) and about in seen.about
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"seen": ["0xa", "0xb"]},  # on another monitor, or beside it
+        {"hands": False},  # it has opened by itself
+        {"front": lambda t: "0xb" if 2 <= t < 4 else "0xa"},  # they are back
+    ],
+)
+def test_as_long_as_its_window_is_there_the_screen_counts(two, more):
+    desk = two(**more)
+    [seen] = waits(desk, 30)
+    assert 5 <= seen.waited < 9 and seen.changed and not seen.about
+
+
+def test_a_title_that_nobody_may_know_is_not_told(two):
+    [seen] = waits(two(lambda t: "News — Private Browsing"), 10)
+    assert "The one you wait for, kitty, is not on the screen. Leave their window" in seen.about
+
+
+def test_who_waits_on_is_told_about_the_same_window_again(two):
+    desk = two(lambda t: "yay" if t < 12 else "~")
+    first, second = waits(desk, 30, 2)
+    assert "'yay' (kitty)" in first.about and "Its title is now '~'" in first.about
+    assert "'~' (kitty)" in second.about and "still the same" in second.about and second.waited >= 30
+
+
+def test_nothing_is_typed_into_the_window_they_work_in(two):
+    desk = two()
+
+    async def tell(what):
+        desk.front = "0xa"
+        return SimpleNamespace(problem=None, what="")
+
+    desk._desk = tell
+
+    async def go(*lines):
+        two_front = await desk.look(3)
+        assert two_front.about
+        return [await desk.run(Step(line, "Field")) for line in lines]
+
+    out = asyncio.run(go('type "a"', "wait 10", "move 10 10", 'type "b"', "click 100 500", 'type "c"'))
+    assert ["they are working in the window in front" in (why or "") for why in out] == [True, 0, 0, True, 0, 0]
+    assert desk.backend.typed == "c", "a click says that it belongs there"
+    desk = two(front=None)
+    desk._desk, desk.front = tell, "0xb"
+    desk.monitor.handle("key_down", None, False)
+    out = asyncio.run(go('type "a"', "desk focus kitty", 'type "b"'))
+    assert [why is None for why in out] == [False, True, True] and desk.backend.typed == "b"
+
+
+@pytest.mark.parametrize("seconds, since", [(0, 0), (20, 5), (20, 20)])
+def test_the_lock_screen_is_never_looked_at(slow, clock, monkeypatch, seconds, since):
+    desk = slow(lambda t: terminal(1 if t < 50 else 5))
+    monkeypatch.setattr(hypr, "locked", lambda: 1000 + since <= clock.now < 1100)
+    [seen] = waits(desk, seconds)
+    assert 100 <= seen.waited < 102 and seen.changed and not seen.locked
+    assert not [t for t in desk.screen.at if since <= t < 100]
+
+
+def test_a_screen_that_stays_locked_is_not_waited_for_for_ever(slow, clock, monkeypatch):
+    desk = slow(lambda t: terminal())
+    monkeypatch.setattr(hypr, "locked", lambda: True)
+
+    async def go():
+        waiting = asyncio.create_task(desk.look(20, 60))
+        while clock.now < 1005:
+            await asyncio.sleep(0)
+        desk.void = True  # what they say then has to wait as well
+        for key in (0, 53):  # the password, and Esc to begin it again
+            desk.monitor.handle("key_down", key, False)
+        assert not desk.killswitch.stopped
+        seen = await waiting
+        assert seen.locked and not seen.changed and 60 <= seen.waited < 60.2 and not desk.screen.at
+        desk.void = False
+        assert await desk.run(Step("click 100 500", "Next")) == "not run, the screen was locked"
+        monkeypatch.setattr(hypr, "locked", lambda: False)
+        await desk.look()
+        assert await desk.run(Step("click 100 500", "Next")) is None, "the password was no use of the computer"
+        desk.monitor.handle("key_down", 53, False)
+
+    asyncio.run(go())
+    assert desk.killswitch.reason == d.ESCAPE and len(desk.backend.clicks) == 1
+
+
+def test_only_a_look_after_a_step_waits_for_their_hands(slow, clock, monkeypatch):
+    desk = slow(lambda t: terminal(1 if t < 1 else 4))
+    monkeypatch.setattr(d, "modifiers_down", lambda monitor: clock.now > 1001)
+
+    async def go():
+        clock.now = 1002.0
+        await desk.look()
+        assert clock.now - 1002 < 5 and not desk.killswitch.stopped
+        clock.now = 1000.0
+        await desk.run(Step("click 100 500", "Next"))
+        clock.now = 1002.0
+        await desk.look()
+
+    asyncio.run(go())
+    assert desk.killswitch.reason == d.TOOK_OVER and clock.now >= 1047
+
+
+def test_a_screen_that_cannot_be_looked_at_for_a_moment_is_no_reason_to_give_up(slow):
+    def shows(t):
+        if 3 < t < 8:
+            raise RuntimeError("no picture")
+        return terminal(1 if t < 5 else 4)
+
+    desk = slow(shows)
+    [seen] = waits(desk, 30)
+    assert 8 <= seen.waited < 11 and seen.changed
+
+
+def test_words_alone_are_not_kept_waiting(slow, clock):
+    """Nothing was run, so there is nothing to wait for. A step still has its time."""
+    film = itertools.cycle(range(20))
+    for shows, most in ((lambda t: terminal(), 0.5), (lambda t: terminal(next(film)), 1.7)):
+        desk = slow(shows)
+        desk.void, t0 = True, clock.now
+        asyncio.run(desk.look())
+        assert clock.now - t0 < most
+    desk = slow(lambda t: terminal(1 if t < 1 else 4))
+
+    async def cut():
+        await desk.run(Step("press f5", "Window"))
+        waiting = asyncio.create_task(desk.look(20))
+        await asyncio.sleep(0.2)
+        desk.void = True
+        return await waiting
+
+    seen = asyncio.run(cut())
+    assert seen.waited < 1 and seen.changed
+
+
+def test_a_box_they_begin_to_write_in_during_a_look_is_there_again_after_it(make):
+    log = []
+
+    async def hide():
+        desk.hold()
+
+    desk = make(hide=hide, resting=lambda: log.append("all"), working=lambda: log.append("no box while they write"))
+    asyncio.run(desk.look())
+    assert log == ["all"]
+
+
+def test_a_box_they_begin_to_write_in_when_a_wait_is_over_is_there_while_they_write(slow, clock):
+    log = []
+
+    async def hide():
+        log.append("hidden")
+        if log.count("hidden") == 1:
+            desk.hold()
+
+    desk = slow(lambda t: terminal(1 if t < 3 else 4), hide=hide, resting=lambda: log.append("there"))
+
+    async def go():
+        looking = asyncio.create_task(desk.look(30))
+        while clock.now < 1015:
+            await asyncio.sleep(0)
+        assert log[-1] == "there" and "hidden" in log and not looking.done()
+        desk.go_on()
+        assert (await looking).changed
+
+    asyncio.run(go())
+
+
+def test_what_they_write_into_the_box_stays_in_sight_while_claude_thinks(slow, clock):
+    log = []
+
+    async def hide():
+        log.append("hide")
+
+    desk = slow(lambda t: terminal(1 if t < 50 else 20), hide=hide, resting=lambda: log.append("up"))
+
+    async def go():
+        watching = asyncio.create_task(desk.changes())
+        while clock.now < 1001:
+            await asyncio.sleep(0)
+        desk.hold()
+        while clock.now < 1040:
+            await asyncio.sleep(0)
+        assert log[-1] == "up" and log.count("up") == 1 and max(desk.screen.at) < 1.5
+        desk.go_on()
+        await watching
+        assert log[-1] == "hide" and clock.now >= 1050
+
+    asyncio.run(go())
+
+
 # --- the right window
 
 
@@ -396,19 +952,26 @@ def test_what_opens_on_another_monitor_is_looked_at_there(make, monkeypatch):
     asyncio.run(go())
 
 
-def test_an_app_that_is_in_front_already_is_not_waited_for(make, monkeypatch):
+def test_what_is_on_the_screen_can_be_taken_away_again(make):
+    drawn = []
+    make(draw=lambda *what: drawn.append(what)).draw(Clear())
+    assert drawn == [("clear", (), "")]
+
+
+def test_an_app_that_is_in_front_already_is_not_waited_for(make, clock, monkeypatch):
     async def opened(name):
         return Opened("app", name, "focused", {"address": "0xa"})
 
     monkeypatch.setattr(d, "open_target", opened)
-    monkeypatch.setitem(d.SHOWS_WITHIN_S, "open", 30)
     desk = make()
 
     async def go():
         await desk.run(Step('open "Files"', "Files"))
-        await asyncio.wait_for(desk.look(), 1)
+        t0 = clock.now
+        await desk.look()
+        return clock.now - t0
 
-    asyncio.run(go())
+    assert asyncio.run(go()) < 1
 
 
 @pytest.mark.parametrize("fixed, found", [(0, SECOND if sys.platform.startswith("linux") else None), (1, None)])
@@ -435,18 +998,18 @@ def watched(make):
     return build
 
 
-def test_their_hand_on_the_mouse_only_makes_it_wait(watched):
+def test_their_hand_on_the_mouse_only_makes_it_wait(watched, clock):
     desk, monitor = watched()
 
     async def go():
         for _ in range(3):
             monitor.handle("mouse_move", None, False)
-        t0 = time.monotonic()
+        t0 = clock.now
         out = await steps(desk, ("click 640 400", "Next"), ('type "a"', "field"))
-        return out, time.monotonic() - t0
+        return out, clock.now - t0
 
     out, took = asyncio.run(go())
-    assert out == [None, None] and took >= 0.04 and desk.backend.clicks == [(640, 400)]
+    assert out == [None, None] and 0.3 < took < 1 and desk.backend.clicks == [(640, 400)]
 
 
 def test_after_a_click_of_theirs_freefall_looks_again_before_it_goes_on(watched):
@@ -507,21 +1070,131 @@ def test_escape_twice_in_a_question_stops(watched):
     assert desk.killswitch.reason == "Esc pressed twice" and not desk.backend.clicks
 
 
-def test_nothing_runs_while_somebody_speaks(make):
+@pytest.mark.parametrize("holds", [[True], [True, True], [False], [True, False], [False, True]])
+def test_escape_ends_it_while_only_their_voice_holds_it(watched, holds):
+    """With a hand at the key or in the box it means something else there."""
+    desk, monitor = watched()
+    for voice in holds:
+        desk.hold(voice)
+    monitor.handle("key_down", 53, False, now=1.0)
+    assert desk.killswitch.stopped == all(holds)
+    desk.go_on()
+    desk.hold(voice=True)
+    monitor.handle("key_down", 53, False, now=9.0)
+    assert desk.killswitch.reason == d.ESCAPE, "it starts anew every time"
+
+
+@pytest.mark.parametrize("voice", [True, False])
+def test_what_they_touch_while_they_speak_counts_unless_they_are_at_the_key(watched, voice):
+    desk, monitor = watched()
+
+    async def go():
+        await desk.run(Step("click 640 400", "Next"))
+        desk.hold(voice)
+        monitor.handle("mouse_down", None, False)
+        desk.go_on()
+        return await desk.run(Step("click 100 100", "Weiter"))
+
+    assert ("used the mouse" in (asyncio.run(go()) or "")) == voice
+    desk, monitor = watched(stops_on_touch=True)
+    act(desk, ("click 640 400", "Next"))
+    desk.hold(voice)
+    monitor.handle("mouse_move", None, False)
+    assert desk.killswitch.stopped == voice
+
+
+@pytest.mark.parametrize(
+    "said, then, why",
+    [
+        ("Schreib Anna, dass ich komme", lambda desk: setattr(desk, "void", True), "the person has said something new"),
+        ("Schreib Anna, dass ich komme", lambda desk: desk.stop("Esc"), "stopped"),
+        ("Schau dir das an", lambda desk: None, "refused: "),  # they are asked, and say no
+        ("Schreib Anna, dass ich komme", lambda desk: None, None),
+    ],
+)
+def test_a_message_is_not_sent_when_they_say_no_while_it_is_typed(make, said, then, why):
+    desk = make(said, answer=False)
+    desk.backend.on_event = lambda e: then(desk) if desk.backend.typed == "Ich komme" else None
+    [got] = act(desk, ('type "Ich komme\\n"', "Nachricht an Anna"))
+    assert desk.backend.typed == "Ich komme" and desk.backend.presses == ([] if why else ["return"])
+    if why in (None, "stopped"):
+        assert got == why
+    else:
+        assert got.startswith(f"the text is in the field, but Return was not pressed: {why}")
+        assert desk.done == ["type on Nachricht an Anna, not to its end"]
+
+
+def test_a_text_that_was_not_typed_to_its_end_says_how_far_it_came(make):
     desk = make()
+    desk.backend.on_event = lambda e: setattr(desk, "void", desk.backend.typed == "ab")
+    [why] = act(desk, ('type "a\\nb\\nc\\n"', "Nachricht an Anna"))
+    assert why == "typed only as far as 'a b': the person has said something new" and desk.backend.typed == "ab"
+
+
+FINAL = [
+    ("Schick das an Anna", "click 640 400", "Senden"),
+    ("lösch die Datei im Terminal", 'type "rm a.txt\\n"', "Terminal"),
+    ("kauf das", "click 640 400", "Jetzt bezahlen"),
+]
+
+
+@pytest.mark.parametrize(
+    "said, line, on, waits",
+    [
+        *((*each, True) for each in FINAL),
+        ("schau dir das an", "click 640 400", "Senden", True),  # they are asked, and say yes
+        ("melde dich an", "click 640 400", "Anmelden", False),
+        ("Schick das an Anna", 'type "Hallo"', "Nachricht an Anna", False),
+        ("mach das", "click 640 400", "Weiter", False),
+    ],
+)
+def test_only_what_cannot_be_taken_back_waits_for_whoever_is_speaking(make, clock, said, line, on, waits):
+    took = {}
+    for speaking in (True, False):
+        desk, t0 = make(said), clock.now
+        desk.speaking = speaking
+        assert act(desk, (line, on)) == [None] and desk.backend.events
+        took[speaking] = clock.now - t0
+    assert 0 <= took[True] - took[False] - (2 if waits else 0) < 0.1, "a film does not stop it for longer"
+    assert took[False] < 0.2
+
+
+@pytest.mark.parametrize("said, line, on", FINAL)
+@pytest.mark.parametrize("no", [True, False])
+def test_a_no_that_is_being_said_comes_before_what_cannot_be_taken_back(make, clock, said, line, on, no):
+    desk = make(said)
+
+    async def go():
+        desk.speaking = True
+        running = asyncio.create_task(desk.run(Step(line, on)))
+        while clock.now < 1000.5:
+            await asyncio.sleep(0)
+        assert not running.done() and not desk.backend.events
+        desk.speaking = desk.void = no  # it is known before they are silent
+        return await running
+
+    assert asyncio.run(go()) == (d.NOT_NOW if no else None) and bool(desk.backend.events) != no and clock.now < 1000.8
+
+
+def test_nothing_runs_while_somebody_speaks(make, clock):
+    desk = make()
+
+    async def until(then):
+        while clock.now < then:
+            await asyncio.sleep(0)
 
     async def go():
         desk.hold()
         running = asyncio.create_task(desk.run(Step("click 640 400", "Next")))
-        await asyncio.sleep(0.1)
+        await until(1060)
         assert not running.done() and not desk.backend.events and desk.waits_for_user
         desk.go_on()
         assert await running is None and desk.backend.clicks
         desk.hold()
         running = asyncio.create_task(desk.run(Step("click 1 1", "Next")))
-        await asyncio.sleep(0.02)
+        await until(1070)
         desk.void = True  # they meant something else: that is known before they are silent
-        assert "something new" in await asyncio.wait_for(running, 0.2) and len(desk.backend.clicks) == 1
+        assert "something new" in await running and len(desk.backend.clicks) == 1 and clock.now < 1070.2
 
     asyncio.run(go())
 
@@ -536,6 +1209,20 @@ def test_a_stop_from_outside_reaches_a_running_wait(make):
         return await asyncio.wait_for(running, 1)
 
     assert asyncio.run(go()) == ["stopped"] and not desk.backend.clicks
+
+
+def test_what_they_say_ends_a_step_that_only_waits(make, clock):
+    desk = make()
+
+    async def go():
+        running = asyncio.create_task(desk.run(Step("wait 5000", "")))
+        while clock.now < 1001:
+            await asyncio.sleep(0)
+        desk.void = True
+        return await running, await desk.run(Step("click 640 400", "x"))
+
+    waited, clicked = asyncio.run(go())
+    assert waited is None and "something new" in clicked and clock.now < 1002
 
 
 def test_a_terminal_shows_what_ran_and_never_which_key(watched):
@@ -584,6 +1271,76 @@ def test_a_yes_is_worth_nothing_when_the_window_is_gone(make, monkeypatch):
     monkeypatch.setattr(hypr, "focus_window", gone)
     out = act(desk, ("click 650 400", "Senden"))
     assert "the screen changed while the question was open" in out[0] and not desk.backend.clicks
+
+
+def test_a_yes_counts_although_somebody_said_something_while_it_was_open(make):
+    def answer():
+        desk.void = True  # "hast du Hunger"
+        return said
+
+    ran = []
+
+    async def tell(what):
+        ran.append(what)
+        return SimpleNamespace(problem=None, what="")
+
+    for said in (True, False):
+        desk = make(answer=answer, desk=tell)
+        assert (act(desk, ("desk close", "")) == [None]) == said and len(ran) == 1
+        desk.void = False
+        desk.backend.way = lambda x, y: iter([0.0, 0.0])  # the pointer glides there, and halts for whatever they say
+        out = act(desk, ("click 650 400", "Senden"))
+        assert desk.asked and (out == [None]) == said and bool(desk.backend.clicks) == said
+
+
+@pytest.mark.parametrize(
+    "line, on, still_speaking",
+    [
+        ("click 650 400", "Senden", True),
+        ("click 650 400", "Senden", False),
+        ("click 650 400", "Verwerfen", False),
+        ("desk close", "", True),
+    ],
+)
+def test_a_yes_and_at_once_a_no_is_a_no(make, line, on, still_speaking):
+    ran = []
+
+    async def tell(what):
+        ran.append(what)
+        return SimpleNamespace(problem=None, what="")
+
+    async def confirm(cmd, verdict, on):
+        loop = asyncio.get_running_loop()
+        if still_speaking:
+            desk.hold(voice=True)
+            loop.call_later(0.05, desk.go_on)
+        loop.call_later(0.04 if still_speaking else 0, setattr, desk, "void", True)
+        return True
+
+    desk = make(desk=tell)
+    desk._confirm = confirm
+    grab = desk.screen.grab
+    desk.screen.grab = lambda *args: time.sleep(0.02) or grab(*args)  # as long as a real one
+    assert act(desk, (line, on)) == [d.NOT_NOW] and not desk.backend.clicks and not ran
+
+
+@pytest.mark.parametrize(
+    "asked_for, aside, line, on, asks",
+    [
+        ("lösch die Mails", "", "press del", "report.pdf in Files", False),
+        ("lösch die Mails", "nein, nicht löschen", "press del", "report.pdf in Files", True),
+        ("schliess das Fenster", "", "click 640 400", "Verwerfen", True),
+        # Taken for a wish, each of these would be a yes.
+        ("schliess das Fenster", "nein, nicht speichern", "click 640 400", "Verwerfen", True),
+        ("schau dir das an", "nicht an Anna schicken", "press return", "Nachricht an Anna", True),
+        ("kauf das", "nicht bezahlen", "press return", "", True),
+    ],
+)
+def test_what_may_have_been_for_somebody_else_takes_a_yes_back_but_gives_none(make, asked_for, aside, line, on, asks):
+    desk = make(asked_for, answer=False, asks={"other": "never"})
+    desk.words, desk.asides = [asked_for, *([aside] if aside else [])], [aside] if aside else []
+    act(desk, (line, on))
+    assert bool(desk.asked) == asks
 
 
 def test_a_blinking_cursor_next_to_the_target_is_the_same_place():

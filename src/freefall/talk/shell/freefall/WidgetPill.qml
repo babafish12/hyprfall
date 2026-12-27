@@ -55,7 +55,7 @@ Item {
 
     // The filled ones are all as wide as the widest, so they do not jump about
     // while one follows the other.
-    readonly property var alike: ["listening", "thinking", "working", "asking"].map(mood => bar.words.word[mood])
+    readonly property var alike: ["listening", "thinking", "working", "heard", "asking"].map(mood => bar.words.word[mood])
     readonly property real wordWidth: Math.max(...(filled ? alike : [bar.word]).map(word => Math.ceil(metrics.advanceWidth(word))))
     readonly property real signWidth: filled && !upright ? sign.widest : sign.implicitWidth
     readonly property real length: {
@@ -167,8 +167,9 @@ Item {
 
                 StyledText {
                     readonly property var words: root.bar.words
+                    readonly property string click: words.click[root.bar.busy && root.mood === "listening" ? "working" : root.mood] ?? words.more
                     width: parent.width
-                    text: [words.click[root.mood] ?? words.more, ...(root.bar.talk ? [words.middle] : []), words.right].join("\n")
+                    text: [click, ...(root.bar.talk ? [words.middle] : []), words.right].join("\n")
                     color: Theme.withAlpha(Theme.tooltipText, 0.7)
                     font.pixelSize: Theme.fontSizeSmall
                 }

@@ -6,15 +6,17 @@ import qs.Common
 import qs.Widgets
 import qs.DCommon.Widgets
 
-// Right under the bar: the box to write in and, below it, a caption that goes
-// by itself. The compositor keeps the window clear of the bar.
+// Right under the bar: the box to write in and, below it, a caption. Both go by
+// themselves. The compositor keeps the window clear of the bar.
 PanelWindow {
     id: root
 
     property bool open: false // the box is there
+    property real stays: 0 // so many seconds after it was of use, 0 until they close it
     property var caption: null // {text, tone}
     property bool boxHidden: false
     property bool captionHidden: false
+    property bool locked: false // the screen
     property alias typing: box.typing
     readonly property alias box: box
     readonly property bool clean: gone.clean
@@ -26,6 +28,8 @@ PanelWindow {
         "h": _bar + box.y + box.height + Theme.spacingM
     } : null
     readonly property real _bar: Hyprland.monitorFor(screen)?.lastIpcObject?.reserved?.[1] ?? Theme.barHeight
+
+    signal expired // the box, by itself
 
     readonly property bool _box: open && !boxHidden
     readonly property bool _caption: caption !== null && !captionHidden
@@ -87,6 +91,27 @@ PanelWindow {
         blank: !root._box && !root._caption
     }
 
+    onOpenChanged: {
+        stay.restart();
+        _place();
+    }
+    onCaptionChanged: _place()
+
+    // The caption makes room for the box, but does not jump up when that goes:
+    // they may be reading it.
+    function _place() {
+        pill.below = open || pill.below && caption !== null;
+    }
+
+    OverlayStay {
+        id: stay
+        seconds: root.stays
+        least: root.stays
+        held: box.needed
+        unseen: !root._box || root.locked || !root.visible
+        onOver: root.expired()
+    }
+
     // The compositor takes it away with its monitor. It comes back on another.
     onClosed: away.restart()
 
@@ -108,7 +133,7 @@ PanelWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         y: Theme.spacingS
         width: 600
-        opacity: root._box ? 1 : 0
+        opacity: root._box ? stay.strength : 0
         enabled: root.open
         moving: away.running
     }
@@ -116,10 +141,10 @@ PanelWindow {
     Rectangle {
         id: pill
 
-        property var last: null // what it says while nothing is up
+        property bool below: false // the box, or where it was
 
         anchors.horizontalCenter: parent.horizontalCenter
-        y: root.open ? box.y + box.height + Theme.spacingS : Theme.spacingS
+        y: below ? box.y + box.height + Theme.spacingS : Theme.spacingS
         width: Math.min(600, natural.implicitWidth + pill.lead + 34)
         height: said.implicitHeight + 18
         radius: Math.min(height / 2, Theme.windowRadius)

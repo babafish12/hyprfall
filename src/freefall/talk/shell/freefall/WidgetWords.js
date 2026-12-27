@@ -12,6 +12,7 @@ var DE = {
         listening: "Hört zu",
         thinking: "Versteht",
         working: "Arbeitet",
+        heard: "Gehört",
         asking: "Fragt dich",
         problem: "Problem",
         muted: "Stumm"
@@ -23,6 +24,7 @@ var DE = {
         listening: "Freefall hört dich gerade.",
         thinking: "Freefall versteht, was du gesagt hast.",
         working: "„{said}“",
+        heard: "Freefall hat dich gehört und sieht es sich gleich an.",
         muted: "Freefall hört nichts, bis du es wieder einschaltest."
     },
     title: {
@@ -43,6 +45,7 @@ var DE = {
         listening: "Klick: stumm",
         muted: "Klick: wieder zuhören",
         working: "Klick: ansehen und stoppen",
+        heard: "Klick: ansehen und stoppen",
         asking: "Klick: antworten"
     },
     more: "Klick: mehr",
@@ -70,6 +73,7 @@ var EN = {
         listening: "Listening",
         thinking: "Thinking",
         working: "Working",
+        heard: "Got it",
         asking: "Asking you",
         problem: "Problem",
         muted: "Muted"
@@ -81,6 +85,7 @@ var EN = {
         listening: "Freefall hears you right now.",
         thinking: "Freefall is working out what you said.",
         working: "“{said}”",
+        heard: "Freefall has heard you and looks at it in a moment.",
         muted: "Freefall hears nothing until you turn it on again."
     },
     title: {
@@ -100,6 +105,7 @@ var EN = {
         listening: "Click: mute",
         muted: "Click: listen again",
         working: "Click: see it and stop it",
+        heard: "Click: see it and stop it",
         asking: "Click: answer"
     },
     more: "Click: more",

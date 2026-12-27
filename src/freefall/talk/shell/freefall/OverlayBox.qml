@@ -13,6 +13,8 @@ Item {
     property string hint: ""
     property var brief: null // what the service is doing, as the bar has it
     readonly property alias pointed: pointer.hovered
+    // They are at it, or something goes on that it tells about.
+    readonly property bool needed: typing || edit.text.trim() !== "" || pointer.brought || _busy || _phase === "listening" || _phase === "thinking"
 
     signal said(string text)
     signal stopped
@@ -20,12 +22,14 @@ Item {
 
     readonly property bool _german: (brief?.language ?? Qt.locale().name).startsWith("de")
     readonly property string _phase: brief?.indicator ?? "ready"
-    readonly property bool _busy: _phase === "working" || _phase === "asking"
+    // Something runs that can be stopped, also while they are being heard.
+    readonly property bool _busy: (brief?.busy ?? false) || ["working", "asking", "heard"].includes(_phase)
     readonly property var _look: ({
             "starting": ["hourglass_top", "Startet …", "Starting …"],
             "ready": ["edit", "Klicken und schreiben", "Click and write"],
             "listening": ["mic", "Hört zu …", "Listening …"],
             "thinking": ["graphic_eq", "Versteht …", "Understanding …"],
+            "heard": ["check", "Gehört", "Got it"],
             "working": ["auto_awesome", "Arbeitet …", "Working …"],
             "asking": ["help", "Fragt dich", "Has a question"],
             "problem": ["error", "Etwas geht nicht", "Something is wrong"],
@@ -86,10 +90,11 @@ Item {
         if (!text)
             return;
         edit.text = "";
+        pointer.rest();
         said(text);
     }
 
-    HoverHandler {
+    OverlayPointer {
         id: pointer
     }
 

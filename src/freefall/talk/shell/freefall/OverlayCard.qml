@@ -12,6 +12,7 @@ import "OverlayText.js" as Words
 Item {
     id: root
 
+    property int answer: 0 // its number: the title of the same one can change
     property string title: ""
     property string text: ""
     property bool more: false // it is still being written
@@ -21,7 +22,12 @@ Item {
     property real widest: 600
     property real tallest: 600
 
+    // They read: the mouse was brought here, they scroll or they copy it.
+    readonly property bool attended: pointer.brought || page.moving || copy.copied
+
     signal closed
+
+    onAnswerChanged: pointer.rest() // the mouse was not brought here for this one
 
     readonly property real size: Theme.fontSizeMedium
     readonly property color faint: Theme.withAlpha(ink, 0.62)
@@ -46,6 +52,10 @@ Item {
     // As wide as its longest line asks for.
     width: Math.max(Math.min(widest, 420), Math.min(widest, Math.ceil(_reach) + 2 * pad))
     height: Math.min(tallest, _wanted)
+
+    OverlayPointer {
+        id: pointer
+    }
 
     ElevationShadow {
         anchors.fill: parent
@@ -95,6 +105,8 @@ Item {
             spacing: 2
 
             OverlayButton {
+                id: copy
+
                 property bool copied: false
 
                 icon: copied ? "check" : "content_copy"
@@ -137,6 +149,10 @@ Item {
         interactive: contentHeight > height + 1
         verticalScrollBar.bottomPadding: Theme.windowRadius / 2
         clip: interactive
+        onContentYChanged: {
+            if (contentY > 0) // with the wheel, over which the mouse itself lies still
+                pointer.brought = pointer.hovered;
+        }
 
         Column {
             id: body

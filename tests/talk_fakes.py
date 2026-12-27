@@ -75,7 +75,8 @@ async def hear(feed, *sounds: bytes) -> None:
 
 class Claude:
     """A conversation whose answers are written beforehand. A number among the
-    lines: it thinks that long. `sent` is what it was asked."""
+    lines: it thinks that long. An event: until that is set. An error: it ends
+    with that. `sent` is what it was asked."""
 
     def __init__(self, *answers):
         self.answers, self.sent, self.interrupts = list(answers), [], 0
@@ -100,6 +101,11 @@ class Claude:
                 except TimeoutError:
                     pass
                 continue
+            if isinstance(line, asyncio.Event):
+                await line.wait()
+                continue
+            if isinstance(line, Exception):
+                raise line
             yield line
 
     def nudge(self):

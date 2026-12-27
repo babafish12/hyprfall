@@ -1,11 +1,13 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import qs.Services
 
 // Shows what the running service (talk/overlay.py) wants to be seen: the
 // answer, the marks over the apps, a caption and the box to write in.
 //
-// It decides nothing itself. Before the service takes a picture or clicks, it
+// It decides nothing itself, except when somebody is done reading: the service
+// says how long that takes. Before the service takes a picture or clicks, it
 // says "hide" and waits for "hidden": from then on nothing of ours is on the
 // screen and nothing of ours takes a click.
 Item {
@@ -15,6 +17,7 @@ Item {
     property var pluginService: null
 
     property int _hiding: 0 // the number of the "hide" that waits for its answer
+    readonly property bool _locked: IdleService.isShellLocked || SessionService.locked
 
     function _screen(name) {
         const screens = Quickshell.screens, wanted = name || Hyprland.focusedMonitor?.name;
@@ -31,6 +34,9 @@ Item {
             _next = null;
             Qt.callLater(_show);
             strip.caption = null;
+            break;
+        case "stay":
+            strip.stays = order.box;
             break;
         case "toast":
             if (!strip.open)
@@ -85,6 +91,18 @@ Item {
         if (_next)
             stage.wanted = _next.screen ?? "";
         stage.content = _next;
+    }
+
+    // The service hears of which drawing, and what has come since is shown.
+    function _gone(how) {
+        const id = stage.content.id;
+        if (_next === stage.content)
+            _next = null;
+        _show();
+        link.send({
+            "do": how,
+            "id": id
+        });
     }
 
     readonly property bool _clean: stage.clean && strip.clean
@@ -168,13 +186,9 @@ Item {
         screen: root._screen(wanted)
         there: !wanted || Quickshell.screens.some(screen => screen.name === wanted)
         taken: strip.open && strip.screen === screen ? strip.taken : null
-        onDismissed: {
-            root._next = null;
-            root._show();
-            link.send({
-                "do": "dismissed"
-            });
-        }
+        locked: root._locked
+        onDismissed: root._gone("dismissed")
+        onExpired: root._gone("expired")
     }
 
     OverlayStrip {
@@ -183,6 +197,8 @@ Item {
         property string wanted: ""
 
         screen: root._screen(wanted)
+        locked: root._locked
+        onExpired: root._close()
     }
 
     Connections {

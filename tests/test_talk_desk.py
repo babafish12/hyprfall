@@ -308,6 +308,30 @@ def test_force_takes_nothing_else_with_it(desktop):
     assert run('kill "Code"', "kill Code").what == "killed Visual Studio Code (2 windows)"
 
 
+# --- a no
+
+
+@pytest.mark.parametrize(
+    "said, no",
+    [
+        ("Nein.", True),
+        ("nein, nein, nicht", True),
+        ("Lass das!", True),
+        ("Auf keinen Fall", True),
+        ("Don't do that", True),
+        ("Bitte noch nicht", True),
+        ("Nein, die andere", False),
+        ("Kein Problem, bis später", False),
+        ("Ich komme heute nicht", False),
+        ("Mach das mal jetzt", False),
+        ("no problem", False),
+        ("", False),
+    ],
+)
+def test_nothing_but_a_no(said, no):
+    assert session.only_no(said) == no
+
+
 # --- ending the session
 
 

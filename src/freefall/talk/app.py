@@ -2,7 +2,12 @@
 
 Two ways to speak: hold the key, or say the name (listen.py). Either way the
 words become text on this computer and one request runs at a time. Said while
-one runs, they belong to it. While somebody still speaks, everything waits.
+one runs, they belong to it. While they speak to it, everything waits.
+
+What is said without the name while a request runs is heard as well. The work
+does not wait for it: Claude is told once the step is done, and finds out
+whether it was for it. Words it has not got to when a request ends are the next
+one.
 
 Claude hears the words as soon as there is a pause, before it is certain that
 this was all. Nothing is clicked until it is: if they go on, that answer is
@@ -21,7 +26,7 @@ import time
 import traceback
 from collections import deque
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -36,7 +41,7 @@ from ..safety.acting import AgentActing, acting
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from . import agent as claude
-from . import bar, consent, desk, open_windows, prompt, settings
+from . import bar, consent, desk, interject, open_windows, prompt, settings
 from . import screen as ui
 from .control import Control
 from .demo import demo
@@ -44,11 +49,11 @@ from .desktop import ESCAPE, TOOK_OVER, Desktop, View, look_at, where, without_p
 from .hotkey import Hotkey, HotkeyError, until_hyprland_ends
 from .knowledge import Knowledge
 from .launch import APP_ID
-from .listen import AFTER_NAME_S, Ear
+from .listen import AFTER_NAME_S, Ear, has_name
 from .overlay import EscKey, Overlay
 from .quick import Quick, plain, quick, run_program
 from .run import TIMED_OUT, Result, Run
-from .session import takes_back
+from .session import only_no, takes_back
 from .texts import how_to
 from .words import Words, pick_language
 
@@ -57,6 +62,10 @@ MAX_SPEECH_S = 90.0
 TAIL_MS = 150  # people let go of the key while the last word still sounds
 RETRY_S = 3.0  # until a part that broke starts again
 MORE_S = 4.0  # how long after their words more of them counts without the name
+HOLD_S = 8.0  # so long a request waits for somebody who speaks and has not said the name
+BEGINS_S = 1.5  # until it is clear whether somebody who begins to speak wants something
+CROWDED_S = 90.0  # two things in that time that were not for freefall: people talk to each other
+HEARD_S = 2.5  # how long they see that their words were taken in
 HISTORY = 50
 PAST = 3
 AHEAD_S = 1.0  # how old a picture taken in advance may be
@@ -67,15 +76,19 @@ ALIVE_EVERY_S = 1.0  # how often it is checked that the microphone still deliver
 BOX_GOES_S = 0.5  # how long the box for writing may take to give the keyboard back
 STOPPED = "the user said stop"
 OVER = "the request is over"
+ENDED = "it has come to its own end"
 _YES = re.compile(
     r"(?:ja+|jo|jap|klar|sicher|okay|ok|genau|gerne|yes|yeah|yep|sure)(?: .{0,30})?\Z|mach(?: das| es)?\Z|do it\Z"
 )
-# "Ja, aber erst morgen" and "sicher nicht" are no yes.
+# "Ja, aber erst morgen" and "sicher nicht" are no yes, and neither is what begins like a correction.
 _YET = re.compile(
     r"\b(?:nicht|nichts|kein\w*|nein|nee?|nö|nie|niemals|warte?|moment|stopp?|aber|erst|später|lieber|lass|vergiss|"
-    r"abbrechen|abbruch|not|no|nope|dont|never|wait|hold|but|later|cancel|forget|abort)\b"
+    r"abbrechen|abbruch|not|no|nope|dont|never|wait|hold|but|later|cancel|forget|abort|wrong)\b"
 )
 _FINE = re.compile(r"\b(?:kein problem|nichts dagegen|warum (?:auch )?nicht|no problem|why not)\b")
+# "Ja, und öffne danach noch Physik" is a yes and another wish, "ja, schick es ab" only a yes.
+_ALSO = re.compile(r"\b(?:und|danach|au(?:ss|ß)erdem|anschlie(?:ss|ß)end|and|afterwards)\b")
+_THANKS = re.compile(r"\b(?:danke|thanks|thank you)\b")
 # Said about the text and the drawings on the screen, while there are some.
 _AWAY = re.compile(
     r"(?:mach(?:e)?|nimm|tu|räum(?:e)?)?(?: das| den| die| es| alles)?(?: text| markierung(?:en)?| antwort)? ?(?:weg|ausblenden)|"
@@ -149,22 +162,56 @@ def only_one(folder: Path):
         yield
 
 
+@dataclass
+class _Said:
+    """What was said at one time about a request."""
+
+    words: str
+    unsure: bool  # without the name
+    later: bool = False  # it can wait for the next picture
+    ours: bool | None = True  # it belongs to the request; None until Claude has said whether it does
+
+    @property
+    def says_no(self) -> bool:
+        """Without the name only a "no" counts, and that at once, unless people
+        talk to each other. What was not for freefall is one if it is nothing
+        else: "kein Problem, bis später" was for somebody on the phone."""
+        if self.ours is None and self.later:
+            return False
+        if self.ours is False:
+            return not self.later and only_no(self.words)
+        return takes_back(self.words) or only_no(self.words)
+
+
 class Job:
     """A request, from its first words on. Its Run comes once everything
     around it is set up; until then the words can still change."""
 
     def __init__(
-        self, said: str, *, unsure: bool = False, draft: bool = False, writing: Callable[[], bool] = lambda: False
+        self,
+        said: str,
+        *,
+        unsure: bool = False,
+        draft: bool = False,
+        writing: Callable[[], bool] = lambda: False,
+        unread: bool = False,
     ):
         self._writing = writing  # whether they are in the box right now, which has the keyboard
+        self.unread = unread  # said before the last answer was up, so they cannot have read that
         self.past_box = unsure and writing()  # spoken without the name while they were: perhaps not for us
-        self.said, self.unsure = said, unsure
-        self._parts = [(said, unsure)]  # what was said when, and whether without the name
+        self.first, self.unsure = said, unsure  # what its Run begins with
+        self.meant = not unsure  # it is surely for freefall: they said so, or Claude did
+        self._parts = [_Said(said, unsure)]
+        self._waiting: list[_Said] = []  # the parts that its Run does not know yet
+        self.heard_at = float("-inf")  # when more of their words were taken in
         self.kill = KillSwitch()
         self.run: Run | None = None
         self.late: list[tuple[str, bool]] = []  # said in the moment it ended
         self.task: asyncio.Task | None = None
         self.held = draft or writing()
+        self._by_voice = not writing()  # held only because they speak
+        self.crowded = False  # beside it people have talked to each other, and the journal says so
+        self.gave_up = False  # nothing came of it, and it began with what another one had left over
         self.certain = asyncio.Event()  # these are the words, and nobody is speaking
         self.certain_at = 0.0
         if not draft:
@@ -180,20 +227,54 @@ class Job:
         return not self.certain.is_set()
 
     @property
+    def said(self) -> str:
+        """All of their words that belong to it."""
+        return " … ".join(part.words for part in self._parts if part.ours)
+
+    @property
     def named(self) -> str:
-        """What was surely meant for freefall, a line for each time they spoke.
-        Of the rest only a "no" counts."""
-        return "\n".join(w if not unsure else "nicht" for w, unsure in self._parts if not unsure or takes_back(w))
+        """What was surely meant for freefall, a line for each time they spoke."""
+        sure = [part for part in self._parts if not part.unsure or part.says_no]
+        return "\n".join("nicht" if part.unsure else part.words for part in sure)
+
+    @property
+    def stopped(self) -> bool:
+        """They do not want it any more."""
+        return self.kill.stopped and self.kill.reason not in (ENDED, TIMED_OUT)
+
+    @property
+    def just_heard(self) -> float:
+        """How many seconds longer they see that more words were taken in."""
+        return max(0.0, self.heard_at + HEARD_S - time.monotonic())
+
+    @property
+    def left(self) -> list[tuple[str, bool]]:
+        """What Claude has not got to, and whether it was said without the name."""
+        told = self.run.unanswered if self.run is not None else []
+        return [*told, *((part.words, part.unsure) for part in self._waiting if not part.later)]
 
     def attach(self, run: Run) -> None:
         self.run = run
         if self.held:
-            run.desktop.hold()
+            run.desktop.hold(voice=self._by_voice)
+        if not self.unsure:
+            self.hand_over()
+
+    def hand_over(self) -> None:
+        """Its Run gets what they have said since the first words. Were those
+        without the name, Claude says first whether they were for it: what
+        comes after them must not make them any surer."""
+        waiting, self._waiting = self._waiting, []
+        for part in waiting:
+            if part.unsure:
+                self.run.aside(part.words, later=part.later)
+            else:
+                self.run.add(part.words)
 
     def rephrase(self, words: str) -> None:
         """This is what they have said so far."""
-        if plain(words) != plain(self.said):
-            self.said, self._parts[0] = words, (words, self.unsure)
+        if plain(words) != plain(self.first):
+            self.first = self._parts[0].words = words
             if self.run is not None:
                 self.run.restate(words)
 
@@ -205,21 +286,34 @@ class Job:
             self.run.desktop.early = False
         self.go_on()
 
-    def add(self, words: str, unsure: bool = False) -> None:
-        if self.run is not None and self.run.over:
-            self.late.append((words, unsure))
+    def add(self, words: str, unsure: bool = False, later: bool = False) -> None:
+        """They say something else. `unsure`: without the name, and Claude finds
+        out whether it was for it. `later`: it can wait for the next picture, and
+        counts for nothing until then."""
+        if self.kill.stopped or self.run is not None and self.run.over:
+            if not later:
+                self.late.append((words, unsure))
             return
-        self.past_box = self.past_box or unsure and self._writing()
-        self.said = f"{self.said}. {words}"
-        self._parts.append((words, unsure))
-        if self.run is not None:
-            self.run.add(words, unsure)
-        self.go_on()
+        at_once = self.run is not None and not self._waiting
+        self.meant = self.meant or not unsure
+        self._parts.append(_Said(words, unsure, later, ours=None if unsure else True))
+        self._waiting.append(self._parts[-1])
+        if at_once:
+            self.hand_over()
 
-    def hold(self) -> None:
+    def judge(self, words: str, ours: bool) -> _Said:
+        """Claude says whether that was for it, although without the name."""
+        part = next(part for part in self._parts if part.ours is None and part.words == words)
+        part.ours = ours
+        return part
+
+    def hold(self, voice: bool = False) -> None:
+        """`voice`: because they speak, and not because they are at the key or
+        in the box."""
+        self._by_voice = voice and (self._by_voice or not self.held)
         self.held = True
         if self.run is not None:
-            self.run.desktop.hold()
+            self.run.desktop.hold(voice=voice)
 
     def go_on(self) -> None:
         if self._writing():
@@ -250,6 +344,7 @@ class Talk:
         self.control = Control(self)
         self.overlay = Overlay(self.control.to_overlay)
         self.overlay.style = settings.style(cfg)
+        self.overlay.stay = cfg.talk_answers_stay
         self.overlay.on_dismissed = lambda: None
         self.overlay.on_typing = self._typing
         self.knowledge = Knowledge()
@@ -273,9 +368,17 @@ class Talk:
         self._question: asyncio.Future | None = None
         self._question_text = ""
         self._hearing = ""  # listening | thinking
+        self._voice = False  # somebody speaks beside the running request, which goes on
+        self._begun = float("-inf")  # when somebody began to speak, until it is clear what that means
+        self._patience: asyncio.TimerHandle | None = None  # until it goes on although they still speak
+        self._beside: Job | None = None  # the request that ran when somebody last began to speak
+        self._last: Job | None = None  # the one that ended last
+        self._refused: deque[float] = deque(maxlen=2)  # when something without the name was not for freefall
+        self._unshown: Result | None = None  # how a request went that ended while they were speaking
         self._pressed: View | None = None  # the screen when the key went down
         self._ahead: tuple[float, asyncio.Task | None] = (0.0, None)  # the picture for words still to come
         self._looking = 0  # pictures being taken right now, without a note on them
+        self._request_looks = False  # the same by the running request, until it says that it works
         self._held_note: tuple | None = None  # the note that is shown right after
         self._key_down = False
         self._learning: asyncio.Future | None = None
@@ -303,8 +406,13 @@ class Talk:
             on_said=self._said,
             on_nothing=self._nothing,
             quick=lambda words: (found := self._quick(words)) is not None and found.harmless,
-            bare=lambda words: self._job is not None and is_stop(words),
+            bare=lambda words: self._job is not None and interject.stops(words, named=False),
             on_pause=self._pausing,
+            turns=lambda words: self._listens_in() and not self._crowded and interject.turns(words),
+            aside=self._speaks_up,
+            idle=self._idle,
+            on_aside=self._aside,
+            on_voice=self._speaks,
         )
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
@@ -503,7 +611,7 @@ class Talk:
                     await self._fresh_conversation()
                 except claude.AgentError as exc:
                     self._problem("claude", str(exc))
-            if self._hearing == "listening" and not self._key_down and time.monotonic() - self.ear.fed_at > 3:
+            if self._listening and time.monotonic() - self.ear.fed_at > 3:
                 self._unheard()
             await asyncio.sleep(10)
 
@@ -512,8 +620,8 @@ class Talk:
         must not go on looking as if somebody could be heard."""
         while True:
             now = (self._trouble(), self.ear.is_open)
-            if now[0] == "no sound" and self._hearing == "listening" and not self._key_down:
-                self._unheard()
+            if now[0] == "no sound" and not self._key_down:
+                self._unheard()  # also what was only begun: what comes later may be said to somebody else
             if now != self._heard_state:
                 self._heard_state = now
                 self.control.changed()
@@ -574,7 +682,7 @@ class Talk:
         if on == self.muted:
             return
         self.muted = on
-        if on and self._hearing and not self._key_down:
+        if on and self._listening:
             self._unheard()
         self._listen_as_set()
         self.control.changed()
@@ -601,8 +709,9 @@ class Talk:
 
     def _unheard(self) -> None:
         """The microphone is gone, and with it the rest of what was being said."""
+        heard = self._hearing or self._voice
         self.ear.forget()
-        if self._hearing:
+        if heard:
             self._nothing()
 
     @asynccontextmanager
@@ -630,15 +739,35 @@ class Talk:
         """How well a voice stands out right now, 0 to 1."""
         return round(self.ear.level, 2) if self._streaming or self._key_down else 0.0
 
+    @property
+    def _listening(self) -> bool:
+        """Whether somebody is being heard by the microphone that is always on."""
+        return (self._hearing == "listening" or self._voice) and not self._key_down
+
     def _called(self) -> None:
-        """The name, or a voice within the time after an answer."""
+        """The name, a correction, or a voice within the time after an answer."""
         if not self._speech_ready or hypr.locked():
             self.ear.forget()
             return
+        if self._learning is not None:
+            return
+        self._hears("listening", self.words("listening"), ui.GREEN)
+        self._patience = asyncio.get_running_loop().call_later(HOLD_S, self._long_enough)
         if self._job is not None:
-            self._job.hold()
-        if self._learning is None:
-            self._hears("listening", self.words("listening"), ui.GREEN)
+            self._job.hold(voice=True)
+
+    def _long_enough(self) -> None:
+        """They speak on and on and nobody has heard the name: it may be to
+        somebody else. The request goes on, and gets their words in the end."""
+        job = self._job
+        if job is None or job.draft or self._key_down or self.ear.named:
+            return
+        self._hearing, self._voice = "", True
+        self._tell_speaking()
+        if job.run is not None:
+            job.run.desktop.void = True  # it looks first: they can have done something themselves meanwhile
+        job.go_on()
+        self.control.changed()
 
     def _pausing(self) -> None:
         """They may be done, and it may have been for freefall. Claude's picture
@@ -651,12 +780,14 @@ class Talk:
         it does nothing with it."""
         if is_stop(words) or self._question is not None or self._learning is not None:
             return
+        if not named and self._went_with(self._beside, words):
+            return
         if self._job is not None and self._job.draft:
             self._job.rephrase(words)
             self._retitle(self._job)
-        elif self._job is None and self._quick(words) is None:
+        elif self._job is None and self._quick(words) is None and not interject.waits(words):
             self._begin(
-                Job(words, unsure=not named, draft=True, writing=self._writes),
+                Job(words, unsure=not named, draft=True, writing=self._writes, unread=self._outlived),
                 self._pressed if self._key_down else None,
             )
 
@@ -665,16 +796,25 @@ class Talk:
         if self._learning is not None:
             if not self._learning.done():
                 self._learning.set_result(self.ear.last_text)
+            self._carry_on()
+        elif words and not named and self._went_with(self._beside, words):
+            _in_between(words, "over with the request")
+            self._carry_on()
         elif words:
             if named:
                 self._later(self._box_away())
-            self._take(words, unsure=not named)
-            if self._streaming and self._job is not None:  # "... and then log in", after a moment's thought
-                self._open_for(min(MORE_S, self.cfg.talk_followup_s))
+            self._take(words, unsure=not named, unread=self._outlived)
+            if named or not self._listens_in():  # else they are heard anyway, and a phone call must not hold it up
+                self._wait_for_more()
         else:  # only the name: what do they want?
             self._open_for(AFTER_NAME_S)
             self._state_note(self.words("listening"), ui.GREEN, AFTER_NAME_S)
             self._carry_on()
+
+    def _wait_for_more(self) -> None:
+        """ "... and then log in", after a moment's thought."""
+        if self._streaming and self._job is not None:
+            self._open_for(min(MORE_S, self.cfg.talk_followup_s))
 
     def _nothing(self) -> None:
         self._hears("")
@@ -687,14 +827,120 @@ class Talk:
             return
         if job.draft:  # begun with words that turned out to be none
             self._later(self.stop(OVER))
-        else:
+        elif job.held:
             job.go_on()
 
     def _hears(self, phase: str, note: str = "", color: str = "") -> None:
-        self._hearing = phase
+        self._hearing, self._voice, self._begun = phase, False, float("-inf")
+        self._tell_speaking()
+        if self._patience is not None:
+            self._patience.cancel()
+            self._patience = None
         if note:
             self._state_note(note, color, MAX_SPEECH_S)
+        if not phase and (result := self._unshown) is not None:  # now that they are silent
+            self._unshown = None
+            self._later(self._show(result))
+        if phase:
+            self.control.changed()
+        else:  # what becomes of their words is clear in a moment: the bar goes from one to the other
+            asyncio.get_running_loop().call_soon(self.control.changed)
+
+    # --- said without the name, beside a request
+
+    def _listens_in(self) -> bool:
+        """Whether what is said without the name is wanted too: a request runs
+        that is surely theirs, and the words can belong to nothing else."""
+        job = self._job
+        if job is None or job.draft or job.stopped or not job.meant or not self.cfg.talk_interject:
+            return False
+        busy = self._question is not None or self._learning is not None or self._key_down
+        return not busy and self._speech_ready and not hypr.locked()
+
+    def _speaks_up(self) -> bool:
+        """Somebody begins to speak. Whether that is an aside, should it have
+        no name in it."""
+        self._beside = None if self._job is None or self._job.stopped else self._job
+        if not self._crowded:
+            self._begun = time.monotonic()
+            self._tell_speaking()
+            asyncio.get_running_loop().call_later(BEGINS_S + 0.02, self._tell_speaking)
+        return self._listens_in()
+
+    def _speaks(self, on: bool) -> None:
+        """They are speaking beside the request, or have stopped."""
+        self._voice = on and not self._crowded
+        self._tell_speaking()
+        self._work_note()
         self.control.changed()
+
+    def _tell_speaking(self) -> None:
+        """A step that cannot be taken back waits a moment for somebody who is
+        speaking: it can be a "no"."""
+        if self._job is not None and self._job.run is not None:
+            begins = time.monotonic() < self._begun + BEGINS_S
+            self._job.run.desktop.speaking = self._voice or begins
+
+    def _idle(self, words: str) -> bool:
+        """Whether that changes nothing. While the request only waits, "okay"
+        does: they may have said "warte mal kurz" before."""
+        job = self._job
+        waits = job is not None and job.run is not None and job.run.desktop.lingers
+        return interject.idle(words) and not (words and waits)
+
+    @property
+    def _outlived(self) -> bool:
+        """What they are saying began beside a request that is over by now."""
+        return self._beside is not None and self._beside is not self._job
+
+    def _went_with(self, job: Job | None, words: str) -> bool:
+        """Whether what was said without the name beside this request is over
+        with it: they have stopped it since, or it gave up and is to be the
+        last. With the name somewhere in it, it is something else they want,
+        and a stop is never too late."""
+        over = job is not None and (job.stopped or job.gave_up)
+        return over and not is_stop(words) and not has_name(words, self._names())
+
+    @property
+    def _crowded(self) -> bool:
+        """People talk to each other here: Claude was not meant twice in a row."""
+        return len(self._refused) == 2 and time.monotonic() - self._refused[0] < CROWDED_S
+
+    def _aside(self, words: str, crowded: bool) -> None:
+        """All of what somebody has said beside a request. If that has ended
+        meanwhile it is what they want next, as in the time after an answer.
+        What people say to each other never begins a request."""
+        job, beside = self._job, self._beside or self._job or self._last  # somebody may have begun again since
+        if self._went_with(beside, words):
+            _in_between(words, "over with the request")
+            return
+        crowded = (crowded or self._crowded) and not has_name(words, self._names())
+        if crowded and not (job or beside).crowded:  # once, or a film would fill the journal
+            (job or beside).crowded = True
+            _in_between(words, "without the name, people are talking")
+        if job is not None:
+            self._add(job, words, unsure=True, later=crowded)
+        elif not crowded:
+            _in_between(words, "the next request")
+            self._take(words, unsure=True, unread=True)
+            self._wait_for_more()
+
+    def _judged(self, job: Job, words: str, ours: bool) -> None:
+        """Claude has seen such words and knows whether they were for it."""
+        among_others = job.judge(words, ours).later
+        if ours or not among_others:
+            _in_between(words, "taken" if ours else "not for it")
+        if not ours:
+            if not interject.idle(words):  # an "okay" says nothing about who is talking
+                self._refused.append(time.monotonic())
+            if self._crowded:
+                self.ear.for_others()
+            return
+        self._refused.clear()
+        self.ear.for_us()
+        self._retitle(job)
+        if among_others:  # nobody could say so before
+            self._heard(job)
 
     async def learn(self) -> str:
         """How speech-to-text writes the next thing they say."""
@@ -721,6 +967,7 @@ class Talk:
             return
         self._end_demo()
         self._key_down, self._pressed, running, heard = True, None, self._job, False
+        self._beside = running
         if running is not None:
             running.hold()
         try:
@@ -751,7 +998,8 @@ class Talk:
             self._clear()
             if words:
                 await self._box_away()
-                self._take(words, view=None if self._job else without_popup(self._pressed, await self._view()))
+                view = None if self._job else without_popup(self._pressed, await self._view())
+                self._take(words, view=view, unread=self._outlived)
             else:
                 self._note(self.words("nothing"), ui.RED, 5)
         except mic.MicError as exc:
@@ -809,6 +1057,8 @@ class Talk:
 
     def _meant(self, job: Job) -> None:
         """Claude takes the words as meant for it: they wait for the box no longer."""
+        job.meant = True
+        job.hand_over()
         if job.past_box:
             job.past_box = False
             self._later(self._box_away())
@@ -847,35 +1097,65 @@ class Talk:
             _step_aside()
             self._take(" ".join(words.split()))
 
-    def _take(self, words: str, *, unsure: bool = False, view: View | None = None) -> None:
-        """These are the words."""
+    def _take(self, words: str, *, unsure: bool = False, view: View | None = None, unread: bool = False) -> None:
+        """These are the words. `unread`: said before what is up now was there."""
         job, text = self._job, plain(words).replace("'", "")
-        if self._question is not None and (_YES.match(text) or _NO.match(text)):
-            yes, yet = _YES.match(text) is not None, _YET.search(_FINE.sub("", text))
-            self.answer(yes and not yet)
-            if yes and yet and job is not None:
-                job.add(words, unsure)  # what they want instead
-                self._retitle(job)
-        elif is_stop(words):
-            self._later(self._stop_said())
-        elif self.overlay.showing and _AWAY.fullmatch(text) and (job is None or job.draft):
-            self._later(self._put_away())
-        elif _FORGET.fullmatch(text):
+        beside = job is not None and not job.draft  # one runs, and these are not its first words
+        stops = interject.stops(words, named=not unsure) if beside else is_stop(words)
+        if _FORGET.fullmatch(text) and not (beside and unsure):  # they may have said that to somebody else
             self._later(self._forget())
-        elif job is not None and job.draft:
-            job.settle(words)
-            self._retitle(job)
-        elif job is not None:
+        elif stops:  # also as the answer to a question: "nein, stopp" is more than a no
+            self._later(self._stop_said())
+        elif self._question is not None and (_YES.match(text) or _NO.match(text)):
+            fine = _FINE.sub("", text)
+            yes = _YES.match(text) is not None and _YET.search(fine) is None and not interject.turns(fine)
+            more = _ALSO.search(text) if yes else not only_no(_THANKS.sub("", text))
+            self.answer(yes)
+            if more and job is not None:  # after a yes it must not keep that step from running
+                self._add(job, words, unsure or yes, later=yes)
+        elif not beside and self.overlay.showing and _AWAY.fullmatch(text):
+            self._later(self._put_away())
+        elif beside:
+            nothing = unsure and self._question is None and self._idle(words)
             self.answer(False)
-            job.add(words, unsure)
+            if nothing:
+                _in_between(words, "nothing to do")
+                self._work_note()
+            else:
+                self._add(job, words, unsure)
+        elif job is not None:
+            job.settle(words)
             self._retitle(job)
         elif hypr.locked():
             pass
+        elif interject.waits(words):  # nothing runs that could, so they need a moment themselves
+            if self._streaming:
+                self._open_for(self.cfg.talk_followup_s)
         elif (found := self._quick(words)) is not None and not (unsure and found.desk in ("close", "lock")):
             # "Mach das Fenster zu" without the name may be about the one in the wall.
-            self._later(self._quickly(words, found, unsure))
+            self._later(self._quickly(words, found, unsure, unread))
         else:
-            self._begin(Job(words, unsure=unsure, writing=self._writes), view)
+            self._begin(Job(words, unsure=unsure, writing=self._writes, unread=unread), view)
+
+    def _add(self, job: Job, words: str, unsure: bool, later: bool = False) -> None:
+        """More words for the request that is running."""
+        job.add(words, unsure, later)
+        self._retitle(job)
+        if not unsure:
+            _in_between(words, "taken")
+        if not later:
+            self._heard(job)
+
+    def _heard(self, job: Job) -> None:
+        """They see for a moment that their words have arrived."""
+
+        def tell() -> None:
+            self._work_note()
+            self.control.changed()
+
+        job.heard_at = time.monotonic()
+        tell()
+        asyncio.get_running_loop().call_later(HEARD_S + 0.02, tell)
 
     def _retitle(self, job: Job) -> None:
         """The answer stands under all of their words."""
@@ -890,8 +1170,10 @@ class Talk:
         return found
 
     async def _stop_said(self) -> None:
+        self._wait_for_more()  # at once: what they want instead can come before it has stopped
         self.overlay.clear()
         await self.stop(STOPPED)
+        self.answer(False)  # to the question of a step that ran without a request
         self._tell(self.words("stopped"), ui.GREY, 3)
 
     async def _put_away(self) -> None:
@@ -905,6 +1187,8 @@ class Talk:
     def _begin(self, job: Job, view: View | None) -> None:
         self._end_demo()
         self._job = job
+        if self._hearing or self._key_down:  # they are speaking already
+            job.hold(voice=not self._key_down)
         job.task = asyncio.create_task(self._work(job, view))
         job.task.add_done_callback(_report)
         self.control.changed()
@@ -927,33 +1211,56 @@ class Talk:
         try:
             result = await self._do(job, view)
             await job.certain.wait()
+            job.gave_up = job.unread and not result.ok and not job.stopped
         finally:
+            self._last = job
             if self._job is job:
                 self._job = None
+            self.overlay.finish()
             self.control.changed()
-        self.overlay.finish()
         self.overlay.unhide()
         if result.reason == OVER or result.ignored:
-            self._nothing()
-            self._too_late_for(job)
+            if not self._hearing:  # else they are saying the next thing already
+                self._clear()
+            self._go_on_after(job)
             return
         # Never the words themselves: this ends up in the system's journal.
         waited = {k: max(0.0, v - job.certain_at) for k, v in result.timings.items()}
         log(f"{len(result.said.split())} words, {_times(waited) or result.reason or 'failed'}")
         steps = job.run.desktop.done if job.run is not None else []
         self._remember(result, steps, waited)
-        self._too_late_for(job)
+        self._go_on_after(job)
         if not self.overlay.used and self._job is None:
-            self.overlay.clear()  # what is still up there was about something else
-        if not self._hearing and self._job is None:
+            self._sweep(job.unread)
+        if self._hearing:
+            self._unshown = result
+        else:
             await self._show(result)
-        if self._streaming and result.reason != ESCAPE and self.cfg.talk_followup_s > 0:
+        if self._streaming and result.reason != ESCAPE and not job.gave_up and self.cfg.talk_followup_s > 0:
             self._open_for(self.cfg.talk_followup_s)
 
-    def _too_late_for(self, job: Job) -> None:
-        """What they said while it was ending is the next request."""
-        if job.late and self._job is None:
-            self._take(" ".join(words for words, _ in job.late), unsure=any(unsure for _, unsure in job.late))
+    def _go_on_after(self, job: Job) -> None:
+        """What they have said and Claude has not got to is the next request,
+        everything as surely meant as it was. Unless they have stopped it: then
+        only what they have said since. And after a request that gave up and had
+        begun like that itself only what has the name in it, for with a film
+        that would go on for ever."""
+        said = [*job.left, *job.late]
+        left = [part for part in said if not (part[1] and self._went_with(job, part[0]))]
+        if job.stopped:
+            left = job.late
+        for part in said:
+            _in_between(part[0], "the next request" if part in left else "over with the request")
+        if not left or self._ending:
+            return
+        (words, unsure), *more = left
+        if not more:
+            self._take(words, unsure=unsure, unread=True)
+        elif not hypr.locked():
+            job = Job(words, unsure=unsure, writing=self._writes, unread=True)
+            for words, unsure in more:
+                job.add(words, unsure)
+            self._begin(job, None)
 
     def _remember(self, result: Result, steps: list[str], waited: dict[str, float]) -> None:
         now, outcome = time.monotonic(), result.text or result.reason
@@ -979,14 +1286,37 @@ class Talk:
             self._note(result.text, ui.RED if problem else ui.GREEN, 6)
 
     def _note(self, text: str, color: str, seconds: float) -> None:
-        self._held_note = (text, color, seconds) if self._looking else None
-        if self.cfg.talk_notes and not self._looking:
+        looks = self._looking or self._request_looks
+        self._held_note = (text, color, seconds) if looks else None
+        if self.cfg.talk_notes and not looks:
             self.screen.note(text, color, seconds)
 
     def _state_note(self, text: str, color: str, seconds: float) -> None:
         """What the bar shows, for a desktop where it does not."""
         if not self.control.in_bar:
             self._note(text, color, seconds)
+
+    def _work_note(self) -> None:
+        """How it is with the request that is running. While they speak to it
+        another note is up, or a picture is taken for them."""
+        if (job := self._job) is None or self._hearing or self._key_down:
+            return
+        if self._voice:
+            self._state_note(self.words("listening"), ui.GREEN, MAX_SPEECH_S)
+        elif seconds := job.just_heard:
+            self._state_note(self.words("heard"), ui.GREEN, seconds)
+        else:
+            self._state_note(self.words("working", said=job.said), ui.BLUE, 30)
+
+    def _is_looking(self) -> None:
+        """The request that is running looks at the screen: no note on it now."""
+        self._request_looks = True
+        self.screen.clear()
+
+    def _has_looked(self) -> None:
+        self._request_looks = False
+        if (note := self._held_note) is not None:
+            self._note(*note)
 
     def _tell(self, text: str, color: str, seconds: float) -> None:
         """Something short they have to know, under the bar if that is possible."""
@@ -1001,7 +1331,9 @@ class Talk:
             return  # the answer comes as a message at the end
         if job.run is not None:
             self.overlay.move(_screen_name(job.run.desktop))  # it may work on another monitor by now
-        if kind == "show":
+        if kind == "clear":
+            self.overlay.clear()
+        elif kind == "show":
             self.overlay.say(text)
         else:
             self.overlay.mark(kind, *at, text=text)
@@ -1010,7 +1342,13 @@ class Talk:
         self._held_note = None
         self.screen.clear()
 
-    async def _quickly(self, said: str, found: Quick, unsure: bool = False) -> Result:
+    def _sweep(self, unread: bool) -> None:
+        """A request has shown nothing: what is still up was about something
+        else. If they cannot have read that yet, or want to close everything
+        themselves, only the marks go."""
+        self.overlay.clear(unread=unread or self.cfg.talk_answers_stay == "until_closed")
+
+    async def _quickly(self, said: str, found: Quick, unsure: bool = False, unread: bool = False) -> Result:
         """Without Claude."""
         self._end_demo()
         t0 = time.monotonic()
@@ -1021,7 +1359,7 @@ class Talk:
             outcome = await desk.run(found.desk, said=said, unsure=unsure)
             if outcome.problem and self._job is None:  # a misheard name: Claude may know what they meant
                 self._notes.append(f"freefall tried `desk {found.desk}` for this at once: {outcome.problem}")
-                self._begin(Job(said, unsure=unsure, writing=self._writes), None)
+                self._begin(Job(said, unsure=unsure, writing=self._writes, unread=unread), None)
                 return Result(said, "", False)
             result = Result(said, outcome.problem or "", not outcome.problem)
         else:
@@ -1031,7 +1369,7 @@ class Talk:
         waited = {"done": time.monotonic() - t0}
         log(f"{len(said.split())} words, at once, {_times(waited)}")
         self._remember(result, [found.what], waited)
-        self.overlay.clear()  # first: what went wrong is shown there too
+        self._sweep(unread)  # first: what went wrong is shown there too
         self.overlay.unhide()
         if not result.ok:
             await self._show(result)
@@ -1074,20 +1412,24 @@ class Talk:
                     notes = [*notes, await asyncio.to_thread(self.knowledge.live)]
                 async with _Hands(self, job, view) as desktop:
                     run = Run(
-                        job.said,
+                        job.first,
                         conversation,
                         desktop,
                         notes=notes,
                         unsure=job.unsure,
                         max_seconds=self.cfg.talk_max_seconds,
-                        earlier=self._earlier(job.said),
+                        earlier=self._earlier(job.first),
                         meant=lambda: self._meant(job),
+                        judged=lambda words, ours: self._judged(job, words, ours),
                     )
                     job.attach(run)
+                    self._tell_speaking()
+                    self._retitle(job)
                     self._works(job)
                     result = await run.go()
         except claude.AgentError as exc:
-            text = self.words("signed_out") if exc.kind == "signed_out" else self.words("failed", why=str(exc)[:300])
+            own = exc.kind in ("signed_out", "stuck", "too_long")
+            text = self.words(exc.kind) if own else self.words("failed", why=str(exc)[:300])
             return Result(job.said, text, False)
         except (AgentActing, OSError, RuntimeError) as exc:
             return Result(job.said, self.words("failed", why=exc), False)
@@ -1106,10 +1448,18 @@ class Talk:
             result.text = self.words("done")
         return result
 
+    def _rests(self) -> None:
+        """It only waits for something: they may see everything again."""
+        self._has_looked()
+        self.overlay.unhide()
+
     def _works(self, job: Job) -> None:
+        """Claude has its picture. The rest of the time they see what this
+        request has put up."""
+        self._has_looked()
         if not job.held:
-            self.overlay.unhide("input")
-            self._state_note(self.words("working", said=job.said), ui.BLUE, 30)
+            self.overlay.unhide("" if self.overlay.used else "input")
+            self._work_note()
 
     async def _conversation_now(self) -> tuple[claude.Conversation, list[str]]:
         """The one that is going on, else a new one, and what it has to know."""
@@ -1152,6 +1502,7 @@ class Talk:
 
     async def confirm(self, cmd: Command, verdict: Verdict, on: str, kill: KillSwitch) -> bool:
         self._end_demo()
+        self._has_looked()
         self.overlay.unhide()
         secret = "credentials" in verdict.reason or "payment" in verdict.reason
         self._question_text = self.words.question(cmd, on, secret=secret)
@@ -1171,6 +1522,8 @@ class Talk:
         finally:
             self._question, self._question_text = None, ""
             self.ear.close()
+            if kill.reason == STOPPED:
+                self._wait_for_more()
             self.control.changed()
             if not asking.done():
                 asking.cancel()
@@ -1179,6 +1532,7 @@ class Talk:
     async def review(self, text: str, seconds: float) -> bool:
         """Count down before something is sent or deleted. Cancelled when they
         stop it."""
+        self._has_looked()
         end = time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
             self._tell(f"{text}  ·  {math.ceil(left)}", ui.GREY, left + 0.3)
@@ -1206,7 +1560,9 @@ class Talk:
         if self._hearing:
             return "deaf" if self._hearing == "listening" and self._trouble() else self._hearing
         if self._job is not None and not (self._job.held and self._job.draft):
-            return "working"
+            if self._voice and not self._trouble():
+                return "listening"
+            return "heard" if self._job.just_heard else "working"
         if self.problems:
             return "problem"
         if not self._speech_ready:
@@ -1226,6 +1582,7 @@ class Talk:
             "open": self._streaming and self.ear.is_open,
             "muted": self.muted,
             "said": self._job.said[:200] if self._job is not None else "",
+            "busy": self._job is not None and not self._job.draft,  # whatever it shows, there is something to stop
             "question": self._question_text,
             "microphone": [self._mic[0], self._trouble() or self._mic[1]],
             "problems": list(self.problems.values()),
@@ -1376,6 +1733,8 @@ class Talk:
             self.overlay.clear()
         elif key in ("talk_text_color", "talk_text_background"):
             self.overlay.style = settings.style(cfg)
+        elif key == "talk_answers_stay":
+            self.overlay.stay = cfg.talk_answers_stay
         elif key == "exclude_bundle_ids":
             self._capture = None
             self._set_up()
@@ -1399,14 +1758,16 @@ class _Hands:
                 screen=talk._capture,
                 backend=self._backend,
                 confirm=lambda cmd, verdict, on: talk.confirm(cmd, verdict, on, job.kill),
-                clear=talk.screen.clear,
+                clear=talk._is_looking,
                 working=lambda: talk._works(job),
+                resting=talk._rests,
                 hide=talk.overlay.hide,
                 draw=lambda kind, at, text: talk._draws(job, kind, at, text),
                 review_s=cfg.talk_review_s,
                 review=talk.review,
                 announce=talk.words.review,
-                desk=lambda what: desk.run(what, said=job.said, unsure=not job.named, named=job.named),
+                # The run knows best which words count as a yes: Claude may take several at once, and not all are.
+                desk=lambda what: desk.run(what, said=job.run.said, unsure=not job.named, named=job.named),
                 trace=talk._trace,
                 max_edge=max(self._view.image.size),
                 gate=talk.gate(),
@@ -1430,10 +1791,11 @@ class _Hands:
 
     async def __aexit__(self, *exc) -> None:
         if self._desktop is not None:
-            self._desktop.stop(OVER)
+            self._desktop.stop(ENDED)
             self._desktop.executor.release_all()
         if not self._talk._hearing:
-            self._talk.screen.clear()
+            self._talk._clear()
+        self._talk._has_looked()
         if self._monitor is not None:
             await asyncio.to_thread(self._monitor.stop)
         self._backend.close()
@@ -1496,6 +1858,12 @@ def _report(task: asyncio.Task) -> None:
 
 def _times(waited: dict[str, float]) -> str:
     return ", ".join(f"{k} {v:.2f} s" for k, v in waited.items())
+
+
+def _in_between(words: str, became: str) -> None:
+    """What became of something said while a request was running. The journal
+    gets the number of words, never the words."""
+    log(f"said in between: {len(words.split())} words, {became}")
 
 
 def log(text: str) -> None:

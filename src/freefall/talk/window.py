@@ -39,7 +39,8 @@ AFTER = {  # setting -> the row below it that is none
     "talk_text_background": "demo",
 }
 OWN_KEYS = re.compile(r"(?:F\d+|Pause|Scroll_Lock|Insert|Menu|XF86\w+)\Z")  # fine without Super, Ctrl or Alt
-PHASE_COLORS = {"ready": "success", "listening": "success", "thinking": "accent", "working": "accent"}
+PHASE_COLORS = {"ready": "success", "listening": "success", "heard": "success"}
+PHASE_COLORS |= {"thinking": "accent", "working": "accent"}
 PHASE_COLORS |= {"asking": "warning", "problem": "error", "deaf": "error"}
 CSS = """
 .phase { font-size: 22pt; font-weight: 700; }
@@ -335,7 +336,8 @@ class Window(Adw.ApplicationWindow):
         if s["download"]:
             about = T("downloading", name=T(s["download"][0]), percent=round(100 * s["download"][1]))
         self.speech_row.set_subtitle(about)
-        self.stop.set_visible("working" in (s["phase"], shown))
+        # As long as a request runs, also while somebody speaks: it must not vanish under their pointer.
+        self.stop.set_visible(s["phase"] != "asking" and (bool(s["said"]) or shown == "working"))
         self.question.set_visible(s["phase"] == "asking")
         self.mute.set_visible(muted or settings["talk_always_listen"])
         self.show_past(s["history"])

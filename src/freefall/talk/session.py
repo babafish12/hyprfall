@@ -76,6 +76,12 @@ _BUT = re.compile(
     r"wart\w*|wait\w*)\b"
 )
 _NO = r"(?:nicht|nichts|nie|niemals|kein\w*|ohne|not|don'?t|never|no|without|nein|stopp?|abbrechen|cancel)"
+_REFUSE = r"nein|nee?|nö|no|nope|nicht|nichts|keinen|nie|niemals|never|not|dont|la(?:ss|ß)|stopp?|halt|abbrechen|cancel"
+_ONLY_NO = re.compile(
+    rf"(?=.*\b(?:{_REFUSE})\b)"
+    rf"(?>(?:{_REFUSE}|ach|oh|ah|äh|ähm|also|doch|lieber|bitte|mal|das|es|so|da|jetzt|noch|auf|fall|mach|tu|sein|bleiben|"
+    r"freefall|please|do|that|it|this|now|wait|warte?|moment)(?: |\Z))++"
+)
 _FORCED = (
     r"(?:erzwing\w*|erzwung\w*|zwing(?!end)\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|forc\w+|abschie(?:ss|ß)\w*|abwürg\w*|"
     r"(?:schie(?:ss|ß)|würg)e? .{1,30} ab)"
@@ -95,6 +101,11 @@ def _is(patterns: tuple[str, ...], clause: str) -> bool:
 
 def takes_back(said: str) -> bool:
     return re.search(rf"(?i)\b{_NO}\b", said) is not None
+
+
+def only_no(said: str) -> bool:
+    """Nothing but a no: "nein, nicht", "lass das"."""
+    return _ONLY_NO.fullmatch(" ".join(re.findall(r"\w+", re.sub(r"['’]", "", said.lower())))) is not None
 
 
 def _orders(what: str, said: str) -> bool:

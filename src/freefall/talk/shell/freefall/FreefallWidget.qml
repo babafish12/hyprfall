@@ -32,7 +32,8 @@ PluginComponent {
             return "starting"; // the microphone is being opened
         return talk.indicator;
     }
-    readonly property bool active: ["listening", "thinking", "working", "asking"].includes(mood)
+    readonly property bool active: ["listening", "thinking", "working", "heard", "asking"].includes(mood)
+    readonly property bool busy: talk?.busy ?? false // a request runs, also while somebody speaks
 
     readonly property var deaf: words.deaf[mic] ?? words.deaf.none
     readonly property string word: mood === "deaf" ? deaf[0] : words.word[mood] ?? mood
@@ -50,6 +51,7 @@ PluginComponent {
         }
         return Words.fill(words.about[mood] ?? "", talk ?? {});
     }
+    readonly property string doing: Words.fill(words.about.working, talk ?? {})
 
     onPluginServiceChanged: language = talk?.language ?? pluginService.loadPluginState(pluginId, "language", language)
 
@@ -65,8 +67,8 @@ PluginComponent {
 
     // --- clicks
 
-    // In these moods there is more to say or to do than a click can.
-    readonly property bool opens: ["starting", "thinking", "working", "asking", "problem", "deaf"].includes(mood)
+    // Then there is more to say or to do than a click can.
+    readonly property bool opens: busy || ["starting", "thinking", "working", "heard", "asking", "problem", "deaf"].includes(mood)
     pillClickAction: opens ? null : () => talk ? mute(mood !== "muted") : start()
     pillMiddleClickAction: () => talk ? type() : start()
     pillRightClickAction: () => settings()
@@ -78,6 +80,7 @@ PluginComponent {
         }
     }
     onOpensChanged: {
+        justNow.restart();
         if (!opens)
             closePopout(); // what it was opened for is over
     }

@@ -26,6 +26,8 @@ Item {
             return "voice";
         case "thinking":
             return "steps";
+        case "heard":
+            return "check";
         case "asking":
             return "help";
         case "problem":

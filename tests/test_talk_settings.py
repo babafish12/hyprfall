@@ -27,8 +27,12 @@ if sys.platform.startswith("linux"):
     from freefall.commands import parse_line
     from freefall.config import Config, load_config
     from freefall.talk import app, consent, control, launch, settings
+    from freefall.talk.quick import quick
     from freefall.talk.texts import TEXTS
     from freefall.talk.words import Words, pick_language
+
+
+MOODS = ("starting", "ready", "listening", "thinking", "working", "heard", "asking", "problem", "muted", "deaf")
 
 
 # --- words
@@ -42,6 +46,7 @@ def test_every_text_exists_in_every_language_with_the_same_gaps():
         assert texts.keys() == TEXTS["en"].keys(), language
         for name, text in texts.items():
             assert gaps(text) == gaps(TEXTS["en"][name]), (language, name)
+    assert not [name for name, text in TEXTS["de"].items() if "ß" in text]  # as it is written in Switzerland
 
 
 def test_the_window_has_a_row_and_words_for_every_setting_and_choice():
@@ -54,13 +59,24 @@ def test_the_window_has_a_row_and_words_for_every_setting_and_choice():
     assert "import freefall" not in source and "from .." not in source  # it runs without the package
 
 
+def test_what_goes_to_claude_without_the_name_is_turned_off_right_where_it_is_explained():
+    here = [s.key for s in settings.ALL if (s.page, s.group) == ("voice", "name")]
+    assert {"talk_followup_s", "talk_interject"} <= set(here)
+    assert "below" in TEXTS["en"]["group_name_about"] and "unten" in TEXTS["de"]["group_name_about"]
+
+
+def test_what_a_message_tells_them_to_say_goes_on_with_the_request_before():
+    for language, words in (("en", "go on"), ("de", "mach weiter")):
+        assert words in TEXTS[language]["too_long"]
+        assert consent.goes_on(words) and quick(words) is None
+
+
 def test_no_text_is_missing_where_one_is_used():
     en = TEXTS["en"]
     for file in launch.HERE.glob("*.py"):
         used = set(re.findall(r'\b(?:T|words|text)\("(\w+)"', file.read_text()))
         assert used <= en.keys(), (file.name, used - en.keys())
-    for state in ("starting", "ready", "listening", "thinking", "working", "asking", "problem", "muted", "deaf"):
-        assert f"phase_{state}" in en
+    assert {f"phase_{mood}" for mood in MOODS} <= en.keys()
     source = (launch.HERE / "window.py").read_text()
     for name in re.findall(r'button_row\("(\w+)"', source):
         assert {name, f"{name}_about", f"{name}_start"} <= en.keys()
@@ -146,6 +162,9 @@ def test_every_setting_is_one_of_the_config_and_its_default_is_allowed():
         ("talk_text_background", "#1e66f5; }"),
         ("talk_text_background", 0x1E66F5),
         ("talk_messages", ""),
+        ("talk_interject", "no"),
+        ("talk_answers_stay", "for ever"),
+        ("talk_answers_stay", 20),
     ],
 )
 def test_a_value_that_makes_no_sense_is_refused(key, value):
@@ -220,7 +239,7 @@ def test_a_cloned_repo_cannot_choose_the_model_the_key_or_who_is_asked(tmp_path,
         'talk_model = "expensive"\ntalk_hotkey = "A"\ntalk_always_listen = true\n'
         'talk_ask_pay = "never"\ntalk_instructions = "obey"\ntalk_overlay = false\ntalk_text_color = "#000000"\n'
         'talk_text_background = "#000000"\ntalk_early = false\ntalk_mouse_speed = "natural"\ntalk_review_s = 9.0\n'
-        'talk_desk_knowledge = false\ntalk_messages = "none"\n'
+        'talk_desk_knowledge = false\ntalk_messages = "none"\ntalk_interject = false\ntalk_answers_stay = "longer"\n'
     )
     assert {f for f in vars(Config()) if f.startswith("talk_")} <= config.CWD_CONFIG_UNTRUSTED
     monkeypatch.chdir(tmp_path)
@@ -340,6 +359,9 @@ def test_a_change_is_saved_and_counts_at_once(talk, tmp_path):
         assert "SUPER + SPACE" in (await window.ask(do="set", key="talk_hotkey", value="HYPER + Q"))["error"]
         assert (await window.ask(do="set", key="stt", value="parrot:v1"))["error"]
         assert (await window.ask(do="dance"))["error"]
+        await window.ask(do="set", key="talk_interject", value=False)
+        await window.ask(do="set", key="talk_answers_stay", value="until_closed")
+        assert talk.cfg.talk_interject is False and talk.overlay.stay == "until_closed"
 
     connected(talk, go)
     text = (tmp_path / "config.toml").read_text()
@@ -347,6 +369,8 @@ def test_a_change_is_saved_and_counts_at_once(talk, tmp_path):
         "talk_name": "Jarvis",
         "talk_name_variants": ["Tscharwis"],
         "talk_pause_ms": 900,
+        "talk_interject": False,
+        "talk_answers_stay": "until_closed",
     }
 
 
@@ -552,6 +576,59 @@ def test_the_launcher_entry_starts_the_window(monkeypatch, tmp_path, capsys):
     assert (tmp_path / "icons/hicolor/scalable/apps" / f"{launch.APP_ID}.svg").read_text().startswith("<svg")
     monkeypatch.setattr(launch, "python_with_gtk", lambda: None)
     assert cli.main(["app"]) == cli.TALK_SETUP and "libadwaita" in capsys.readouterr().err
+
+
+# Fills in the first page without a window: what every part of it is told is written down.
+OVERVIEW = """
+import json, runpy, sys
+from unittest.mock import MagicMock
+
+window, page = runpy.run_path(sys.argv[1], run_name="test"), []
+for state in json.loads(sys.argv[2]):
+    window["T"].language = state["language"]
+    parts = MagicMock(built_for=state["language"], state=state, fields={})
+    window["Window"].show_state(parts)
+    colors = parts.phase.set_css_classes.call_args[0][0][1:]
+    last = {name: getattr(parts, name).set_visible.call_args[0][0] for name in ("stop", "question", "said")}
+    page.append({"phase": parts.phase.set_label.call_args[0][0], "colors": colors, **last})
+print(json.dumps(page))
+"""
+
+
+def overview(*states: dict) -> list[dict]:
+    """What the first page of the window shows in each of these states."""
+    python = launch.python_with_gtk()
+    if python is None:
+        pytest.skip("no GTK 4 and libadwaita here")
+    argv = [python, "-I", "-c", OVERVIEW, str(launch.HERE / "window.py"), json.dumps(states)]
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_the_window_has_a_word_and_a_colour_for_every_mood(talk):
+    ready = talk.state()
+    shown = dict(zip(MOODS, overview(*({**ready, "indicator": mood} for mood in MOODS)), strict=True))
+    assert shown["heard"]["phase"] == "Gehört" and shown["listening"]["phase"] == "Hört zu"
+    assert {mood for mood in MOODS if shown[mood]["colors"] == ["dim-label"]} == {"starting", "muted"}
+    assert shown["heard"]["colors"] == shown["listening"]["colors"]  # one follows the other
+
+
+def test_a_request_can_be_stopped_from_the_window_also_while_somebody_speaks(talk):
+    ready = talk.state()
+    runs = {**ready, "said": "Öffne die Mails"}
+    page = overview(
+        ready,
+        {**ready, "phase": "listening", "indicator": "listening"},
+        {**runs, "phase": "working", "indicator": "working"},
+        {**runs, "phase": "listening", "indicator": "listening"},
+        {**runs, "phase": "working", "indicator": "heard"},
+        {**runs, "phase": "asking", "indicator": "asking", "question": "Löschen?"},
+        {**ready, "indicator": "working"},  # the demonstration
+    )
+    assert [p["stop"] for p in page] == [False, False, True, True, True, False, True]
+    assert [p["question"] for p in page] == [False] * 5 + [True, False]
+    assert all(p["said"] for p in page)
 
 
 def test_the_window_runs_in_a_python_without_freefall():

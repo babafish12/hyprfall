@@ -22,6 +22,7 @@ MODELS = ("claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6")
 SPEECH = ("parakeet:v3", "canary:180m-flash", "whisper:turbo", "whisper:small")
 LANGUAGES = ("", "de", "en", "fr", "it", "es")
 MOUSE_SPEEDS = ("instant", "fast", "natural")
+ANSWERS_STAY = ("reading", "longer", "until_closed")
 COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 
 
@@ -42,6 +43,7 @@ ALL = (
     Setting("talk_name", "text", "voice", "name"),
     Setting("talk_name_variants", "words", "voice", "name"),
     Setting("talk_followup_s", "number", "voice", "name", low=0, high=60),
+    Setting("talk_interject", "switch", "voice", "name"),
     Setting("talk_pause_ms", "number", "voice", "name", low=300, high=2500, step=50),
     Setting("talk_in_calls", "switch", "voice", "name"),
     Setting("talk_hotkey", "keys", "voice", "key"),
@@ -60,6 +62,7 @@ ALL = (
     Setting("talk_memory_minutes", "number", "claude", "knows", low=0, high=240, step=5),
     Setting("talk_instructions", "long_text", "claude", "about"),
     Setting("talk_overlay", "switch", "screen", "answers"),
+    Setting("talk_answers_stay", "choice", "screen", "answers", ANSWERS_STAY),
     Setting("talk_text_color", "color", "screen", "answers"),
     Setting("talk_text_background", "color", "screen", "answers"),
     Setting("talk_mouse_speed", "choice", "screen", "mouse", MOUSE_SPEEDS),

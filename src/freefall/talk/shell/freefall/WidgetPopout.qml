@@ -11,7 +11,7 @@ Column {
     required property var bar
     readonly property var words: bar.words
     readonly property bool asks: bar.mood === "asking"
-    readonly property bool busy: bar.mood === "thinking" || bar.mood === "working"
+    readonly property bool busy: !asks && (bar.busy || bar.mood === "thinking" || bar.mood === "working")
 
     // The popout that holds this, from the shell. While freefall works, it may
     // not take the keyboard or the next click: both can be freefall's.
@@ -86,7 +86,8 @@ Column {
     StyledText {
         width: parent.width
         visible: text !== ""
-        text: root.bar.about
+        // The request stays there while they are heard, or "stop" would jump away under the pointer.
+        text: root.bar.busy && !root.asks ? root.bar.doing : root.bar.about
         font.pixelSize: Theme.fontSizeMedium
         maximumLineCount: 12
     }

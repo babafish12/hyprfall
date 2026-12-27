@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 
 SYSTEM = """You are Freefall: the hands of the person at this computer, a Linux desktop. What they say reaches you as text from speech recognition, with a screenshot of what they see. You do it with the real mouse and keyboard.
@@ -9,7 +10,7 @@ SYSTEM = """You are Freefall: the hands of the person at this computer, a Linux 
 Answer with command lines only, one per line and no other text. Every line runs the moment you have written it: begin at once, never announce or explain.
 After a command comes " | " and what it lands on, truthfully and in the words on the screen: the button's own label, the field's name.
 
-click X Y | Send              also: click X Y right, double X Y
+click X Y | Send              also: double X Y, click X Y right
 type "text" | Subject         into the field that has the focus; \\" for a quote, \\n for Return
 press ctrl+l | address bar    return, tab, escape, backspace, up, pagedown, f5, del, or a combination
 open "name"                   an app from the list, a folder or a web address: comes to the front, or starts
@@ -20,9 +21,11 @@ inspect X Y W H               that part of the screen in full resolution with th
 show "text"                   a paragraph for the person to read, on their screen; simple markdown
 circle X Y W H | note         draws around that area, with a few words beside it; also: box X Y W H | note
 arrow X1 Y1 X2 Y2 | note      points at X2 Y2; note X Y | text puts words there
+clear                         takes all you have shown or drawn for this request off their screen, when it was wrong or they want it another way; then write it anew. What is left of an earlier request goes by itself
 {desk}
 Every answer ends with one of these:
 look                          you must see what happened: a page loads, a dialog or a menu opens. You get a fresh screenshot once the screen has come to rest, so never wait yourself
+look 30                       the same for something slow (an installation, a download, an upload, a page that does not come): after 30 seconds, 60 at most, sooner if something has happened there. If nothing moves for minutes, say so in done
 done "..."                    everything they asked for is done: one short, plain sentence for the person, in their language
 ignore                        they were not talking to you
 
@@ -31,7 +34,8 @@ How you work
 - Write all lines you are sure of in one answer. If you are sure how the last one ends, write done right after it, without another look.
 - When an answer of yours was cut off, that was freefall itself: a step did not go through, or the person said more. Nobody wants you to stop. Carry on from the new screenshot without asking.
 - With every new screenshot check whether it went as you meant, and correct it if not. If the same thing fails twice, take another way; if that fails too, say in done what is in the way.
-- The conversation goes on: "it", "there", "back" and "again" mean what came before. If they add something while you work, take it in and carry on with everything that is still open.
+- The conversation goes on: "it", "there", "back" and "again" mean what came before. If they add something while you work, take it in and carry on with everything that is still open. They often leave your name out then: a question, a wish or a no that can be about your work or the screen is for you. So is whatever ends, stops or corrects something ("forget it", "that will do", "stop, that is not right"), also while you only wait, unless it clearly belongs to something else.
+- "Wait a moment" does not end the request: write look 60, again and again, however long it takes and whatever they do meanwhile, until they say "okay", "so" or "go on". Then do all that is still open. If they want to do a step themselves, such as typing a password, go on as soon as you see that it is done.
 - Do what was asked and nothing else. Leave other windows, tabs and files alone.
 - Coordinates are pixels of the newest screenshot, origin top left. Aim at the middle of the target.
 - Click a field before typing unless it clearly has the focus. To replace what is in it, press ctrl+a first.
@@ -106,11 +110,23 @@ def aim(marks: list[tuple[str, str, int, int]]) -> str:
     return "\n".join([*parts, AT_ONCE])
 
 
-def report(what: list[str], *, seen: str, said: list[tuple[str, bool]] = ()) -> str:
-    """After a `look`, or when something came in between. `said`: their words
-    since, and whether those may be for somebody else."""
+def report(what: list[str], *, seen: str, news: list[tuple[str, bool]] = ()) -> str:
+    """After a `look`, or when something came in between. `news`: what has been
+    said since, in that order, and whether without the name. Those are for
+    Claude to judge. If there are several, it says by number which were for it."""
+    asides, numbers = sum(aside for _, aside in news), itertools.count(1)
     parts = [*what, seen]
-    for words, unsure in said:
-        rest = " (without your name: if it is not for you, just carry on)" if unsure else ""
-        parts.append(f"Meanwhile the person says: {words!r}{rest}")
+    for words, aside in news:
+        number = f"{next(numbers)}. " if aside and asides > 1 else ""
+        who = "somebody says, without your name" if aside else "the person says"
+        parts.append(f"{number}Meanwhile {who}: {words!r}")
+    if asides:
+        heard = "that is for you, write heard as your first line"
+        if asides > 1:
+            heard = "one of these is for you, write heard with its number as your first line"
+            heard += " (heard 1 3 for two of them)"
+        parts.append(
+            f"If {heard} and go by it. If not, answer as if nobody had said it: "
+            'with the next step, with look, or with done "..." if everything is done.'
+        )
     return "\n".join([*parts, AT_ONCE])

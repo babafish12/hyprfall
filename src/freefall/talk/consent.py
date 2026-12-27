@@ -12,6 +12,8 @@ import re
 import unicodedata
 from typing import Iterable
 
+from .session import only_no
+
 KINDS = ("signin", "send", "delete", "pay", "close", "terminal", "system", "other")
 CHOICES = ("never", "unless_said", "always")
 
@@ -36,6 +38,9 @@ _SAID = {
 # "schreib einen Entwurf, aber schick ihn nicht ab": then sending is a question again.
 _HOLDS_BACK = re.compile(r"\b(?:entwurf|entwürfe|drafts?|vorerst|nur vorbereiten|don ?t send|not send)\b")
 _NOT = r"nichts?|kein\w*|nie|niemals|ohne|not|dont|never|without|no"
+_NOTHING = r"nichts?|kein\w*|nie|niemals|not|nothing|never|no"  # "schick es ohne Anhang ab" is a yes
+# "Schreib Anna, dass ich nicht komme": after this it is what the message says.
+_THAT = r"dass|daß|weil|because|whether|ob|that (?:im|ive|ill|i|you|he|she|its?|we|they|there|theres|my|the|this)"
 # Short words that say "go on" and leave open with what.
 _GO_ON = re.compile(
     r"^(?:(?:ja+|jo|jap|ok(?:ay)?|gerne?|bitte|genau|klar|mach|tu|das|es|weiter|sicher|einfach|yes|yeah|yep|sure|please|"
@@ -129,9 +134,7 @@ def said(kind: str, on: str, words: Iterable[str]) -> bool:
         return named
     found = False
     for sentence in sentences:  # a later "aber nicht löschen" takes an earlier word back
-        if re.search(rf"\b(?:{_NOT})\b(?: \w+){{0,3}} (?:{pattern})\b", sentence) or re.search(
-            rf"\b(?:{pattern})\b(?: \w+){{0,4}} (?:nicht|not)\b", sentence
-        ):
+        if only_no(sentence) or _refuses(pattern, sentence):
             found = named = False
         elif re.search(_word(pattern), sentence):
             found = True
@@ -142,11 +145,28 @@ def _word(pattern: str) -> str:
     return rf"\b(?:{pattern})\b"
 
 
+def _refuses(pattern: str, sentence: str) -> bool:
+    """ "Nichts löschen", "lösch nichts", "mach das nicht zu", "warte mit dem Löschen"."""
+    return (
+        re.search(rf"{_word(_NOT)}(?: \w+){{0,3}} (?:{pattern})\b", sentence) is not None
+        or re.search(rf"{_word(pattern)}(?: (?!(?:{_THAT})\b)\w+){{0,4}} (?:{_NOTHING})\b", sentence) is not None
+        or re.search(rf"\b(?:warte?|wait|hold off)(?: \w+)? (?:mit|with|on)(?: \w+)? (?:{pattern})\b", sentence)
+        is not None
+        or any(re.search(_word(_NOTHING), found[0]) for found in re.finditer(_word(pattern), sentence))
+    )
+
+
 def _named(on: str, sentences: list[str]) -> bool:
-    """They said the target's own name: "klick auf Weiter"."""
-    name = [w for w in _plain(on).split() if len(w) > 3 or w.isdigit()]
+    """They said the target's own name: "klick auf Weiter", and not "klick
+    nicht auf Weiter"."""
+    name = [w for w in _plain(on).split() if len(w) > 3 or w.isdigit()][:4]
     text = f" {' '.join(sentences)} "
-    return bool(name) and all(f" {w} " in text for w in name[:4])
+    if not name or not all(f" {w} " in text for w in name):
+        return False
+    last = next((s for s in reversed(sentences) if re.search(_word(name[0]), s)), "")
+    return not re.search(
+        rf"{_word('nicht|nie|niemals|not|dont|never')}(?: (?!(?:sondern|but)\b)\w+){{0,3}} {name[0]}\b", last
+    )
 
 
 def goes_on(text: str) -> bool:

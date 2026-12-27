@@ -200,6 +200,6 @@ def test_the_real_overlay_takes_all_of_it(monkeypatch):
 
     assert quickly(main()) is False
     content = [m for m in sent if m["op"] == "set"]
-    assert sent[0]["op"] == "toast" and sent[-1]["op"] == "clear"
+    assert sent[1]["op"] == "toast" and sent[-1]["op"] == "clear"
     assert content[0]["card"]["more"] is True and content[-1]["card"]["more"] is False
     assert [m["kind"] for m in content[-1]["marks"]] == ["circle", "arrow"]

@@ -44,16 +44,20 @@ class Screen:
             pass
 
     async def message(self, text: str, *, urgent: bool = False) -> None:
-        argv = [
-            "notify-send",
-            "--app-name=freefall",
-            "--icon=audio-input-microphone",
-            "--hint=string:x-dunst-stack-tag:freefall",
-        ]
-        argv += ["--urgency=critical", "--expire-time=15000"] if urgent else ["--expire-time=8000"]
+        """It goes by itself. That is why an urgent one is not sent as critical:
+        such messages may stay until they are clicked away, whatever time they
+        are given."""
         try:
             process = await asyncio.create_subprocess_exec(
-                *argv, "--", "freefall", html.escape(text), stderr=asyncio.subprocess.DEVNULL
+                "notify-send",
+                "--app-name=freefall",
+                "--icon=audio-input-microphone",
+                "--hint=string:x-dunst-stack-tag:freefall",
+                f"--expire-time={15000 if urgent else 8000}",
+                "--",
+                "freefall",
+                html.escape(text),
+                stderr=asyncio.subprocess.DEVNULL,
             )
             async with asyncio.timeout(3):
                 await process.wait()

@@ -50,7 +50,7 @@ class AgentError(RuntimeError):
 
     def __init__(self, message: str, kind: str = "failed"):
         super().__init__(message)
-        self.kind = kind  # failed | gone | signed_out
+        self.kind = kind  # failed | gone | signed_out, and of a request (run.py) stuck | too_long
 
 
 def find_claude(env: dict[str, str] | None = None) -> str | None:
@@ -84,6 +84,8 @@ class Conversation:
         self._tasks: list[asyncio.Task] = []
         self._errors = bytearray()
         self._answering = False
+        self._begun = False  # Claude Code has taken up the last message
+        self._nudged = False
         self._interrupts = 0
         self.closed = False
         self.started_at = self.used_at = time.monotonic()
@@ -122,6 +124,7 @@ class Conversation:
                 except ValueError:
                     continue
                 if isinstance(event, dict):
+                    self._begun = self._begun or event.get("subtype") == "init" or event.get("type") == "stream_event"
                     self._events.put_nowait(event)
         finally:
             self._events.put_nowait(None)
@@ -135,9 +138,12 @@ class Conversation:
         """Say something; its answer, line by line as it is written. An empty
         line is a nudge(). Leaving the loop early is fine: with the last line
         read, the next `ask()` picks up the rest, else `interrupt()` it."""
+        self._nudged = False  # that was for the answer before
         await self.start()
         if self._answering and not await self._finished(FINISH_S):
             await self.interrupt()
+        if self._nudged:  # since then. This message goes out all the same: it may hold what they said before
+            self._events.put_nowait({"type": "nudge"})
         content = [
             {
                 "type": "image",
@@ -146,7 +152,7 @@ class Conversation:
             for jpeg in pictures
         ]
         content.append({"type": "text", "text": text})
-        self._answering = True
+        self._answering, self._begun = True, False
         self.messages, self.pictures, self.used_at = self.messages + 1, self.pictures + len(pictures), time.monotonic()
         await self._send({"type": "user", "message": {"role": "user", "content": content}})
         rest = ""
@@ -157,7 +163,9 @@ class Conversation:
                 self._answering = False
                 raise self._why(self._errors.decode("utf-8", "replace").strip()[-400:], gone=True)
             if event.get("type") == "nudge":
-                yield ""
+                if self._nudged:
+                    self._nudged = False
+                    yield ""
             elif event.get("type") == "stream_event":
                 rest, ready = _written(event.get("event") or {}, rest)
                 for line in ready:
@@ -172,8 +180,8 @@ class Conversation:
 
     def nudge(self) -> None:
         """Wake up whoever waits for the next line: they get an empty one."""
-        if self._answering:
-            self._events.put_nowait({"type": "nudge"})
+        self._nudged = True
+        self._events.put_nowait({"type": "nudge"})
 
     async def interrupt(self) -> None:
         """End the answer that is being written, if there is one. What it has
@@ -181,6 +189,10 @@ class Conversation:
         cut short: Claude may well ask what is wrong then."""
         if not self._answering or await self._finished(0):
             return
+        deadline = time.monotonic() + INTERRUPT_S
+        while not self._begun and time.monotonic() < deadline:  # until then Claude Code does not hear it
+            if await self._finished(0.02):
+                return
         self._interrupts += 1
         request = {"type": "control_request", "request_id": f"stop-{self._interrupts}"}
         await self._send({**request, "request": {"subtype": "interrupt"}})

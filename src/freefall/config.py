@@ -117,8 +117,10 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "talk_memory_minutes",
         "talk_quick",
         "talk_early",
+        "talk_interject",
         "talk_review_s",
         "talk_overlay",
+        "talk_answers_stay",
         "talk_text_color",
         "talk_text_background",
         "talk_mouse_speed",
@@ -326,14 +328,16 @@ class Config:
     talk_followup_s: float = 8.0  # after an answer they can go on without the name; 0 = never
     talk_in_calls: bool = False  # listen for the name while another program records
     talk_takeover: str = "pause"  # the user's own mouse and keyboard: pause | stop
-    talk_max_seconds: float = 300.0  # per request, without the time a question waits; 0 = no limit
+    talk_max_seconds: float = 300.0  # per request, without the wait for them or for something slow; 0 = no limit
     talk_memory_minutes: float = 15.0  # how long "it" and "there" mean what came before
     talk_quick: bool = True  # plain requests such as "scroll down" run without Claude
     talk_early: bool = True  # harmless first steps, such as opening an app, run while they still speak
+    talk_interject: bool = True  # while a request runs, what is said without the name goes to Claude too
     talk_review_s: float = 0.0  # a pause before a send or a delete that asks nothing, to stop it; 0 = none
     talk_instructions: str = ""  # what Claude should know about the user
     talk_desk_knowledge: bool = True  # Claude knows the Hyprland config: keys, workspaces, window rules
     talk_overlay: bool = True  # answers and drawings on the screen
+    talk_answers_stay: str = "reading"  # after the request: reading (what that takes) | longer | until_closed
     talk_text_color: str = ""  # of the words there, "#rrggbb"; "" = as the desktop's theme
     talk_text_background: str = ""
     talk_mouse_speed: str = "instant"  # how the pointer gets somewhere: instant | fast | natural

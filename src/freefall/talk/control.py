@@ -17,7 +17,7 @@ from pathlib import Path
 LINE_LIMIT = 1 << 20
 LEVEL_S = 0.1
 SLOW = {"learn", "download", "bar"}
-FROM_OVERLAY = {"hidden", "dismissed", "typing"}
+FROM_OVERLAY = {"hidden", "dismissed", "expired", "typing"}
 
 
 def socket_path(env: dict[str, str] | None = None) -> Path:
@@ -36,7 +36,7 @@ class Control:
         self._levels: set[asyncio.StreamWriter] = set()
         self._metering: asyncio.Task | None = None
         self._slow: set[asyncio.Task] = set()  # answers that take a while
-        self._pending = False
+        self._pending = self._telling = False
 
     async def start(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -67,15 +67,23 @@ class Control:
 
     def changed(self) -> None:
         """Send the state soon; several changes at once go out as one."""
-        if self._bars:  # at once: it has to show that somebody is heard while they still speak
-            brief = self._talk.brief()
-            for writer, last in list(self._bars.items()):
-                if last != brief:
-                    self._bars[writer] = brief
-                    self._put(writer, {"state": brief})
+        loop = asyncio.get_running_loop()
+        if self._bars and not self._telling:  # they show that somebody is heard while they still speak
+            self._telling = True
+            loop.call_soon(self._tell_bars)
         if self._watching and not self._pending:
             self._pending = True
-            asyncio.get_running_loop().call_later(0.02, self._send_state)
+            loop.call_later(0.02, self._send_state)
+
+    def _tell_bars(self) -> None:
+        """Where one request ends and the next begins at once, a bar must not
+        hear of the moment between them: it would close what they have open."""
+        self._telling = False
+        brief = self._talk.brief()
+        for writer, last in list(self._bars.items()):
+            if last != brief:
+                self._bars[writer] = brief
+                self._put(writer, {"state": brief})
 
     def _send_state(self) -> None:
         self._pending = False

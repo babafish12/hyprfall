@@ -16,13 +16,15 @@ import "OverlayPlace.js" as Place
 PanelWindow {
     id: root
 
-    property var content: null // the last "set": {card, marks, style}
+    property var content: null // the last "set": {first, card, marks, style, stay}
     property bool there: true // the monitor it is meant for: marks fit no other
     property bool hidden: false
+    property bool locked: false // the screen, so that nobody can read
     property var taken: null // a rectangle that is in use already
     readonly property bool clean: gone.clean
 
-    signal dismissed
+    signal dismissed // by them
+    signal expired // by itself
 
     readonly property bool _blank: hidden || !content
     readonly property var _card: content?.card ?? null
@@ -81,6 +83,16 @@ PanelWindow {
         blank: root._blank
     }
 
+    onContentChanged: stay.restart()
+
+    OverlayStay {
+        id: stay
+        seconds: root.content?.stay ?? 0
+        held: card.visible && card.attended
+        unseen: root._blank || root.locked || !root.visible
+        onOver: root.expired()
+    }
+
     // The compositor takes it away with its monitor. It comes back on another.
     onClosed: away.restart()
 
@@ -98,12 +110,20 @@ PanelWindow {
 
     // --- the marks
 
-    readonly property var _drawings: (there && content?.marks || []).map(mark => Place.drawn(mark, _area))
+    // Every content passes here, also one whose marks belong to a monitor that is
+    // gone: else its card would not be given a place.
+    readonly property var _drawings: {
+        const marks = content?.marks ?? [];
+        return there ? marks.map(mark => Place.drawn(mark, _area)) : [];
+    }
     property var _spots: [] // where the words of each stand
 
     // Once for everything that has just changed.
     on_DrawingsChanged: Qt.callLater(_arrange)
-    onTakenChanged: Qt.callLater(_arrange)
+    onTakenChanged: {
+        if (taken) // else there is only more room, and nothing has to move while they read
+            Qt.callLater(_arrange);
+    }
 
     function _arrange() {
         const sizes = _drawings.map((drawing, i) => {
@@ -120,6 +140,7 @@ PanelWindow {
     Item {
         anchors.fill: parent
         visible: !root._blank
+        opacity: stay.strength
 
         Repeater {
             model: ScriptModel {
@@ -274,6 +295,7 @@ PanelWindow {
     Item {
         anchors.fill: parent
         visible: !root._blank && root._card !== null && root._place !== null
+        opacity: stay.strength
 
         OverlayCard {
             id: card
@@ -282,6 +304,7 @@ PanelWindow {
             y: Math.round(root._place?.y ?? 0)
             widest: Math.min(640, Math.max(480, Theme.fontSizeMedium * 36), root._area.w - 2 * Theme.spacingM)
             tallest: Math.round(root._area.h * 0.6)
+            answer: root.content?.first ?? 0
             title: root._card?.title ?? ""
             text: root._card?.text ?? ""
             more: root._card?.more ?? false

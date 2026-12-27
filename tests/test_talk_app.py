@@ -8,11 +8,12 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import brain_host
-from talk_fakes import Claude, Voice, hear, silence
+from talk_fakes import Claude, Voice, buzz, hear, silence
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 
@@ -24,7 +25,8 @@ if sys.platform.startswith("linux"):
     from freefall.capture import displays
     from freefall.config import Config
     from freefall.safety.acting import acting
-    from freefall.talk import agent, app, desktop, hotkey, quick
+    from freefall.talk import agent, app, desktop, hotkey, quick, run
+    from freefall.talk.desktop import KEY_ESCAPE
     from freefall.talk.launch import APP_ID
     from freefall.talk.quick import Quick
     from freefall.types import DisplayGeometry
@@ -121,7 +123,7 @@ def test_the_key_is_back_after_hyprland_was_too_busy_to_answer(compositor, servi
         server = await asyncio.start_unix_server(lambda reader, writer: writers.append(writer), ".socket2.sock")
         s.talk._speech_ready = True
         s.talk._go("key", s.talk._keys)
-        await until(lambda: compositor["binds"])
+        await until(lambda: compositor["binds"] and writers)
         fails.extend("xx")
         compositor["binds"].clear()
         writers[-1].write(b"configreloaded>>\n")
@@ -284,9 +286,27 @@ class Service:
         """Words, and pauses in ms."""
         await hear(self.talk._from_stream, *(silence(p) if isinstance(p, int) else self.voice.say(p) for p in parts))
 
+    async def begin(self, words="Freefall öffne Moodle"):
+        """A request that has begun to work, long enough ago for more words to need the name."""
+        await self.hear(300, words, 900)
+        await until(lambda: self.clicks)
+        self.talk.ear.close()
+
     async def write(self, words):
         self.talk.say(words)
         await self.over()
+
+    def moods(self):
+        """What the bar shows from now on, one after the other."""
+        seen, changed = [self.talk.indicator()], self.talk.control.changed
+
+        def told():
+            changed()
+            if self.talk.indicator() != seen[-1]:
+                seen.append(self.talk.indicator())
+
+        self.talk.control.changed = told
+        return seen
 
     async def over(self):
         await until(lambda: self.talk._job is None and not self.talk._loose)
@@ -319,6 +339,7 @@ def service(monkeypatch, tmp_path):
         "STILL_SMALL_S": 0.004,
         "SHOWS_WITHIN_S": dict.fromkeys(("open", "press", "click", ""), 0.01),
         "BLANK_MAX_S": 0.01,
+        "NOTE_HEIGHT": 10,
     }.items():
         monkeypatch.setattr(desktop, name, value)
     return lambda *answers, **settings: Service(tmp_path, *answers, **settings)
@@ -399,7 +420,7 @@ def test_talk_that_was_not_for_freefall_leaves_no_trace(service):
 
 
 def test_more_said_while_it_works_belongs_to_it(service):
-    s = service(["click 10 10 | A", 4.0, "click 11 11 | old"], ["click 20 20 | Physik", 'done "beides"'])
+    s = service(["click 10 10 | A", 60.0, "click 11 11 | old"], ["click 20 20 | Physik", 'done "beides"'])
 
     async def go():
         await s.hear(300, "Freefall öffne Moodle", 900)
@@ -408,18 +429,20 @@ def test_more_said_while_it_works_belongs_to_it(service):
         await s.over()
 
     asyncio.run(go())
-    assert "Meanwhile the person says: 'und dann noch Physik'" in s.sent[1] and "Run so far: click 10 10" in s.sent[1]
+    assert "without your name: 'und dann noch Physik'" in s.sent[1] and "Run so far: click 10 10" in s.sent[1]
     assert s.clicks == [(10, 10), (20, 20)] and s.screen.messages == [("beides", False)]
 
 
 def test_everything_waits_while_somebody_speaks(service):
-    s = service([0.15, "click 10 10 | A", 'done "ok"'], ['done "ok"'])
+    ready = asyncio.Event()
+    s = service([ready, "click 10 10 | A", 'done "ok"'], ['done "ok"'])
 
     async def go():
         await s.hear(300, "Freefall öffne Moodle", 900)
         await until(lambda: s.sent)
         await s.hear("und")  # they begin
-        await asyncio.sleep(0.25)
+        ready.set()
+        await asyncio.sleep(0.05)
         assert not s.clicks
         await s.hear("so weiter", 900)
         await s.over()
@@ -429,7 +452,7 @@ def test_everything_waits_while_somebody_speaks(service):
 
 
 def test_stop_needs_no_name(service):
-    s = service([9.0, "click 1 1 | A"])
+    s = service([60.0, "click 1 1 | A"])
 
     async def go():
         await s.hear(300, "Freefall öffne Moodle", 900)
@@ -500,6 +523,1096 @@ def test_nothing_is_heard_behind_the_lock_screen(service, monkeypatch):
     assert s.talk._job is None and not s.sent
 
 
+# --- said while it works
+
+
+@pytest.mark.parametrize("said", ["nein lieber Physik", "und dann noch Physik", "Freefall dann noch Physik"])
+def test_what_is_said_long_after_a_request_began_still_reaches_it(service, said):
+    s = service(["click 10 10 | A", 60.0, "click 11 11 | old"], ["heard", "click 20 20 | Physik", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear(said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert f"{said.removeprefix('Freefall ')!r}" in s.sent[1] and s.clicks == [(10, 10), (20, 20)]
+    assert len(s.sent) == 2 and len(s.talk.history) == 1
+
+
+def test_who_only_adds_something_does_not_hold_up_the_work(service):
+    s = service(["click 10 10 | A", 0.1, "click 11 11 | B", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("und dann noch")  # they have not finished
+        assert s.talk.indicator() == "listening" and s.talk.state()["phase"] == "working"
+        await until(lambda: len(s.clicks) == 2)
+        await s.hear("Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "'und dann noch Physik'" in s.sent[1]
+
+
+def test_nothing_more_is_clicked_while_they_correct_it(service):
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, "click 11 11 | B", 60.0], ["heard", "click 20 20 | C", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("nein", 270)
+        assert s.talk._job.held
+        ready.set()
+        await asyncio.sleep(0.05)
+        assert len(s.clicks) == 1
+        await s.hear("lieber Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "'nein lieber Physik'" in s.sent[1] and s.clicks == [(10, 10), (20, 20)]
+
+
+@pytest.mark.parametrize("said, stops", [("brich ab", True), ("Freefall vergiss es", True), ("vergiss es", False)])
+def test_it_stops_when_that_is_all_they_can_mean(service, said, stops):
+    s = service(["click 10 10 | A", 60.0], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear(said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert (len(s.sent) == 1 and not s.talk.history[0]["ok"]) is stops
+
+
+@pytest.mark.parametrize("said, forgets", [("Freefall vergiss alles", True), ("vergiss alles", False)])
+def test_everything_is_forgotten_only_if_that_was_surely_meant(service, said, forgets):
+    s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear(said, 900)
+        await s.over()
+        s.talk._end("tidy")
+
+    asyncio.run(go())
+    assert bool(s.talk.past) is bool(s.talk.history) is (len(s.sent) == 2) is not forgets
+
+
+@pytest.mark.parametrize("all_ears", [False, True])
+def test_thanks_in_between_change_nothing(service, all_ears):
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, "click 11 11 | B", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        if all_ears:
+            s.talk._open_for(5)
+        seen = s.moods()
+        await s.hear("ja super danke", 900)
+        ready.set()
+        await s.over()
+        return seen
+
+    assert "heard" not in asyncio.run(go())
+    assert len(s.sent) == 1 and len(s.clicks) == 2
+
+
+@pytest.mark.parametrize("why", ["switched off", "locked", "a question", "practising", "not surely theirs"])
+def test_talk_beside_a_request_is_left_alone(service, monkeypatch, why):
+    s = service(["click 10 10 | A", 60.0], ['done "ok"'], talk_interject=why != "switched off")
+
+    async def go():
+        await s.begin()
+        if why == "locked":
+            monkeypatch.setattr(hypr, "locked", lambda: True)
+        elif why == "a question":
+            s.talk._question = asyncio.get_running_loop().create_future()
+        elif why == "practising":
+            s.talk._learning = asyncio.get_running_loop().create_future()
+        elif why == "not surely theirs":
+            s.talk._job.meant = False
+        await s.hear("und dann noch Chemie", 900)
+        await s.hear("nein lieber Physik", 900)
+        assert s.talk.indicator() == ("asking" if why == "a question" else "working") and not s.talk._job.held
+        assert not any(waits is not None and waits.done() for waits in (s.talk._question, s.talk._learning))
+        s.talk._question = s.talk._learning = None
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+    assert len(s.sent) == 1
+
+
+def test_switching_it_on_counts_at_once(service):
+    s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'], talk_interject=False)
+
+    async def go():
+        await s.begin()
+        await s.talk.set("talk_interject", True)
+        await s.hear("und dann noch Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 2
+
+
+def test_a_request_without_the_name_hears_more_once_claude_has_taken_it(service):
+    s = service(["click 10 10 | A", 'done "ok"'], [0.1, "click 20 20 | B", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.over()
+        await s.hear("und jetzt Physik", 900)  # in the time after the answer
+        await until(lambda: len(s.sent) == 2)
+        s.talk.ear.close()
+        await s.hear("hast du Hunger", 900)
+        await until(lambda: len(s.clicks) == 2)
+        await s.hear("und dann Chemie", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 3 and "Hunger" not in "".join(s.sent) and "'und dann Chemie'" in s.sent[2]
+
+
+def test_words_that_come_while_it_is_set_up_reach_it_once(service):
+    s = service([0.05, 'done "ok"'], ["heard", 'done "ok"'])
+
+    async def go():
+        ready, now = asyncio.Event(), s.talk._conversation_now
+
+        async def slow():
+            await ready.wait()
+            return await now()
+
+        s.talk._conversation_now = slow
+        s.talk.say("öffne Moodle")
+        s.talk.say("dann Physik")
+        await s.hear(300, "und noch Chemie", 900)
+        assert s.talk._job.run is None
+        ready.set()
+        await s.over()
+
+    asyncio.run(go())
+    everything = "".join(s.sent)
+    assert "The person says: 'öffne Moodle … dann Physik'" in s.sent[0] and len(s.talk.history) == 1
+    assert everything.count("dann Physik") == everything.count("und noch Chemie") == 1
+
+
+@pytest.mark.parametrize("pause", [(270,), ()])  # with music on there is none
+def test_who_says_the_name_holds_it_up_as_long_as_they_speak(service, pause):
+    s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("Freefall nein das habe ich", *pause, "dir doch schon oft")
+        s.talk._long_enough()
+        assert s.talk._job.held
+        await s.hear("gesagt", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "'nein das habe ich dir doch schon oft gesagt'" in s.sent[1]
+
+
+def test_who_does_not_say_the_name_holds_it_up_for_a_moment(service, monkeypatch):
+    monkeypatch.setattr(app, "HOLD_S", 0.01)
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, "click 11 11 | B", 60.0], ["click 20 20 | C", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("nein", 270, "das habe ich")  # on the phone, perhaps
+        await until(lambda: not s.talk._job.held)
+        ready.set()
+        await until(lambda: len(s.clicks) == 2)
+        assert s.talk.indicator() == "listening"
+        await s.hear("gesagt", 900)
+        assert s.talk.indicator() == "heard"
+        await s.over()
+
+    asyncio.run(go())
+    assert s.clicks == [(10, 10), (20, 20)]  # B was a place on the screen from before
+    assert "'nein das habe ich gesagt'" in s.sent[2]
+
+
+def test_a_request_that_is_still_being_said_waits_as_long_as_it_takes(service, monkeypatch):
+    monkeypatch.setattr(app, "HOLD_S", 0.05)
+    s = service(['done "ok"'], ["click 10 10 | A", 'done "ok"'], ["click 20 20 | B", 'done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall hallo du", 900)
+        await s.over()
+        await s.hear("öffne Moodle", 300)  # without the name, in the time after the answer
+        await until(lambda: len(s.sent) == 2)
+        await asyncio.sleep(0.15)
+        assert not s.clicks and s.talk._job.held
+        await s.hear("und Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert s.clicks == [(20, 20)]
+
+
+@pytest.mark.parametrize(
+    "said, open_for_more",
+    [("und dann noch Physik", False), ("nein lieber Physik", False), ("Freefall dann noch Physik", True)],
+)
+def test_only_words_for_freefall_keep_it_all_ears(service, said, open_for_more):
+    s = service(["click 10 10 | A", 60.0], [60.0])
+
+    async def go():
+        await s.begin()
+        await s.hear(said, 900)
+        await until(lambda: len(s.sent) == 2)
+        assert s.talk.ear.is_open is open_for_more
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("by, stops", [("voice", True), ("first words", True), ("box", False), ("key", False)])
+def test_one_esc_stops_what_only_their_voice_holds_up(service, by, stops):
+    """At the key and in the box they use the keyboard, and that is no use of the computer."""
+    s = service(["click 10 10 | A", 60.0])
+
+    async def go():
+        Watcher(s.talk)
+        if by == "first words":
+            await s.hear(300, "Freefall öffne Moodle", 300)
+            await until(lambda: s.talk._job is not None and s.talk._job.run is not None)
+        else:
+            await s.begin()
+        if by == "box":
+            s.talk.overlay.received({"do": "typing", "on": True})
+        elif by == "key":
+            s.talk._job.hold()
+        if by != "first words":
+            await s.hear("nein", 270)
+        job = s.talk._job
+        assert job.held
+        job.run.desktop.monitor.on_user_input("key_down", KEY_ESCAPE, time.monotonic())
+        assert job.stopped is stops
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("writes, voice, is_voice", [(False, True, True), (False, False, False), (True, True, False)])
+def test_what_holds_it_up_is_known_to_a_run_that_comes_later(writes, voice, is_voice):
+    held = []
+    job = app.Job("öffne Moodle", draft=True, writing=lambda: writes)
+    job.hold(voice=voice)
+    job.attach(SimpleNamespace(desktop=SimpleNamespace(hold=lambda voice: held.append(voice))))
+    assert held == [is_voice]
+
+
+def test_a_step_that_cannot_be_taken_back_hears_of_everybody_who_begins_to_speak(service, monkeypatch):
+    s = service(["click 10 10 | A", 60.0], ["ignore", 60.0], [60.0], [60.0])
+    noise = buzz(500) * 5, silence(900)
+
+    async def go():
+        await s.begin()
+        desk = s.talk._job.run.desktop
+        assert not desk.speaking
+        monkeypatch.setattr(app, "BEGINS_S", 60.0)
+        await hear(s.talk._from_stream, *noise)
+        assert desk.speaking  # it could have been one
+        monkeypatch.setattr(app, "BEGINS_S", 0.01)
+        await hear(s.talk._from_stream, *noise)
+        await until(lambda: not desk.speaking)
+        monkeypatch.setattr(app, "BEGINS_S", 0.0)
+        await s.hear("und dann noch")
+        assert desk.speaking
+        await s.hear("Physik", 900)
+        await until(lambda: not desk.speaking)
+        monkeypatch.setattr(app, "BEGINS_S", 60.0)
+        await s.hear("nein", 270)
+        assert s.talk._job.held and not desk.speaking
+        await s.hear(900)
+        s.talk._refused.extend([time.monotonic()] * 2)  # people talk to each other, and that goes on and on
+        s.talk._hears("")
+        await hear(s.talk._from_stream, *noise)
+        assert not desk.speaking
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+def test_a_call_to_wait_begins_nothing_when_nothing_runs(service):
+    s = service(['done "Welches?"'], ['done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall warte mal kurz", 900)
+        assert s.talk._job is None and not s.sent and s.talk.ear.is_open
+        await s.hear("Freefall öffne Moodle", 900)
+        await s.over()
+        await s.hear("einen Moment", 900)
+        assert s.talk._job is None and len(s.sent) == 1 and s.talk.ear.is_open
+        await s.hear("das linke", 900)
+        await until(lambda: len(s.sent) == 2)
+        await s.over()
+
+    asyncio.run(go())
+
+
+def test_an_okay_counts_only_while_it_waits_for_one(service):
+    """ "Warte mal kurz", and after a while: "okay"."""
+    s = service(["click 10 10 | A", 60.0], ["heard", "look 60"], ["look 60"], ["look 60"], [60.0])
+
+    async def go():
+        await s.begin()
+        await s.hear("okay", 900)
+        assert len(s.sent) == 1
+        await s.hear("warte mal kurz", 900)
+        for n in (3, 4):
+            await until(lambda: s.talk._job.run.desktop.waiting)
+            await s.hear("okay so", 900)
+            await until(lambda n=n: len(s.sent) == n)
+        assert "'okay so'" in s.sent[2]
+        await until(lambda: s.talk._job.run.desktop.waiting)
+        assert not s.talk._crowded  # it does not tell whom they are talking to
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("breaks", ["muted", "unplugged", "locked", "a noise", "practised"])
+def test_a_voice_that_breaks_off_leaves_nothing_on_hold(service, monkeypatch, breaks):
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, "click 11 11 | B", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        if breaks == "practised":
+            learned = asyncio.create_task(s.talk.learn())
+            await asyncio.sleep(0)
+            await s.hear("Friedhelm")
+            assert not s.talk._job.held
+            await s.hear(900)
+            assert await learned == "Friedhelm"
+        elif breaks == "locked":
+            s.talk._open_for(5)
+            monkeypatch.setattr(hypr, "locked", lambda: True)
+            await s.hear("nein lieber", 270)
+            monkeypatch.setattr(hypr, "locked", lambda: False)
+        elif breaks == "a noise":
+            s.talk._open_for(5)
+            await hear(s.talk._from_stream, buzz(3000) * 10)
+            assert s.talk._job.held
+            await s.hear(900)
+        else:
+            await s.hear("nein", 270)
+            assert s.talk._job.held
+            s.talk.mute(True) if breaks == "muted" else s.talk._mic_is("none", "")
+        assert not s.talk._job.held and s.talk.indicator() == "working"
+        ready.set()
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.clicks) == 2 and len(s.sent) == 1
+
+
+def test_what_the_microphone_lost_is_not_the_beginning_of_what_comes_next(service, monkeypatch):
+    monkeypatch.setattr(app, "ALIVE_EVERY_S", 0.01)
+    s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk._go("alive", s.talk._alive)
+        await s.hear("nein")
+        s.talk.ear.fed_at -= 60
+        await until(lambda: s.talk._heard_state[0] == "no sound")
+        await s.hear(300, "und dann noch Physik", 900)
+        s.talk._end("alive")
+        await s.over()
+
+    asyncio.run(go())
+    assert "'und dann noch Physik'" in s.sent[1]
+
+
+def test_who_begins_to_practise_the_name_in_the_middle_of_a_sentence_leaves_nothing_on_hold(service):
+    s = service(["click 10 10 | A", 60.0])
+
+    async def go():
+        await s.begin()
+        await s.hear("nein", 270)
+        assert s.talk._job.held
+        learned = asyncio.create_task(s.talk.learn())
+        await asyncio.sleep(0)
+        await s.hear("Friedhelm", 900)
+        assert await learned and not s.talk._job.held
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+# --- people who talk to each other
+
+
+def test_talk_that_was_not_for_freefall_twice_does_not_cut_the_work_short_again(service):
+    s = service(
+        ["click 10 10 | A", 60.0],
+        ["click 20 20 | B", 60.0],
+        ["look"],
+        ["click 30 30 | C", 0.2, "click 40 40 | D", "look"],
+        ["heard", "click 50 40 | E", 60.0],
+        ["heard", 'done "ok"'],
+    )
+
+    async def go():
+        await s.begin()
+        for n, said in enumerate(("hast du Hunger", "ich koche Nudeln"), 2):
+            await s.hear(said, 900)
+            await until(lambda n=n: len(s.sent) >= n)
+        await until(lambda: len(s.clicks) == 3)
+        s.talk._job.heard_at = 0.0
+        assert s.talk.ear._others_talk()
+        s.talk.ear.for_us()  # it forgets that sooner
+        seen = s.moods()
+        await s.hear("nein mit Käse", 900)  # not even what begins like a correction
+        assert "listening" not in seen and not s.talk._job.held
+        await until(lambda: len(s.clicks) == 5)
+        await s.hear("und dann noch Physik", 900)  # Claude has taken something: it is quiet again
+        await s.over()
+
+    asyncio.run(go())
+    assert s.clicks == [(10, 10), (20, 20), (30, 30), (40, 40), (50, 40)] and len(s.sent) == 6
+    assert "'nein mit Käse'" in s.sent[4] and "'und dann noch Physik'" in s.sent[5]
+
+
+@pytest.mark.parametrize("waits", [True, False])
+def test_a_wish_after_a_phone_call_is_heard_all_the_same(service, monkeypatch, waits):
+    monkeypatch.setattr(run, "LATER_S", 0.05)
+    ready = asyncio.Event()
+    s = service(
+        ["click 10 10 | A", 60.0],
+        ["click 20 20 | B", 60.0],
+        ["look 60"] if waits else ["click 30 30 | C", ready, 'done "ok"'],
+        ["heard", 'done "ok"'],
+    )
+
+    async def go():
+        await s.begin()
+        for n, said in enumerate(("hast du Hunger", "kein Problem bis später"), 2):
+            await s.hear(said, 900)
+            await until(lambda n=n: len(s.sent) == n)
+        await until(lambda: s.talk._crowded)
+        await s.hear("und dann noch Physik", 900)
+        ready.set()
+        await s.over()
+
+    asyncio.run(go())
+    assert "'und dann noch Physik'" in s.sent[3] and len(s.sent) == 4
+    assert s.talk.history[0]["said"] == "öffne Moodle … und dann noch Physik"
+
+
+def test_the_name_in_the_middle_of_a_sentence_counts_among_people_too(service):
+    s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk._aside("das linke Freefall bitte", True)
+        await s.over()  # nobody has to wait for the next picture
+
+    asyncio.run(go())
+    assert "'das linke Freefall bitte'" in s.sent[1]
+
+
+def test_what_people_say_to_each_other_never_begins_a_request(service, capsys):
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk.ear.for_others()
+        await s.hear("mit viel Käse", 900, "und dann haben wir")
+        ready.set()
+        await until(lambda: s.talk.history)
+        await s.hear("gegessen", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.talk.history) == 1 and "gegessen" not in "".join(s.sent)
+    assert capsys.readouterr().out.count("in between") == 1  # one line is enough
+
+
+def test_what_they_began_to_say_beside_a_request_that_is_done_is_the_next_one(service):
+    ready = asyncio.Event()
+    s = service(["click 10 10 | A", ready, 'done "ok"'], [0.1, 'done "zwei"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("und dann noch")
+        ready.set()
+        await until(lambda: s.talk.history)
+        assert s.talk.indicator() == "ready"  # nothing is left of the voice
+        s.talk.ear.close()  # they take their time
+        await s.hear("Physik", 900)
+        assert s.talk._job is not None and s.talk.ear.is_open  # they may think of more
+        await until(lambda: len(s.talk.history) == 2)
+
+    asyncio.run(go())
+    assert "The person says: 'und dann noch Physik'" in s.sent[1] and "did not say your name" in s.sent[1]
+
+
+def test_who_closes_a_request_while_they_say_the_next_one_is_still_being_heard(service):
+    s = service(["click 10 10 | A", 60.0], ['done "zwei"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("Freefall dann", 270)
+        await s.talk.stop(app.OVER)
+        assert s.talk._job is None and s.talk.indicator() == "listening"
+        await s.hear("Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "The person says: 'dann Physik'" in s.sent[1]
+
+
+@pytest.mark.parametrize(
+    "said, more, begins",
+    [
+        ("ach und dann noch", "Physik", False),
+        ("nein nein", "das ist falsch", False),
+        ("nein nein", "Freefall lieber Physik", True),
+        ("ach und dann noch", "Freefall Physik", True),
+    ],
+)
+def test_who_stops_it_does_not_begin_another_with_what_they_were_saying(service, said, more, begins):
+    s = service(["click 10 10 | A", 60.0])
+
+    async def go():
+        await s.begin()
+        await s.hear(said, 270)
+        s.talk._job.kill.trigger(desktop.ESCAPE)
+        await until(lambda: s.talk._job is None)
+        await s.hear(more, 300)
+        assert begins or s.talk._job is None
+        await s.hear(600)
+        await s.over()
+        assert not s.talk.ear.is_open or begins
+
+    asyncio.run(go())
+    assert len(s.sent) == len(s.talk.history) == 1 + begins
+
+
+@pytest.mark.parametrize("has_stopped", [True, False])
+def test_what_was_still_becoming_text_when_they_stopped_it_is_over_too(service, has_stopped):
+    """Somebody has made another sound by then."""
+    s = service(["click 10 10 | A", 60.0])
+    ready, transcribe = asyncio.Event(), s.voice.transcribe
+
+    async def slow(*sound):
+        await ready.wait()
+        return await transcribe(*sound)
+
+    async def go():
+        await s.begin()
+        s.voice.transcribe = slow
+        await s.hear("ach und dann noch Physik", 900)
+        s.talk._job.kill.trigger(desktop.ESCAPE)
+        if has_stopped:
+            await until(lambda: s.talk._job is None)
+        await hear(s.talk._from_stream, buzz(500) * 5)
+        ready.set()
+        await s.hear(900)
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 1
+
+
+def test_a_stop_is_never_too_late(service):
+    """They began to say it beside the request before this one."""
+    s = service(["click 10 10 | A", 60.0])
+    before = app.Job("öffne Physik")
+    before.kill.trigger(desktop.ESCAPE)
+
+    async def go():
+        await s.begin()
+        s.talk._beside = before
+        s.talk._said("stopp", False)
+        await s.over()
+
+    asyncio.run(go())
+    assert not s.talk.history[0]["ok"]
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_what_they_want_instead_of_what_they_have_stopped_is_heard(service, asked):
+    s = service(["click 10 10 | A", "click 11 11 | Jetzt bezahlen" if asked else 60.0], ['done "ok"'])
+    confirm, still_open = s.talk.confirm, []
+
+    async def asks(*about):
+        answer = await confirm(*about)
+        still_open.append(s.talk.ear.is_open)
+        return answer
+
+    s.talk.confirm = asks
+
+    async def go():
+        await s.begin()
+        if asked:
+            await until(lambda: s.talk._question is not None)
+        await s.hear("stopp", 450)
+        assert s.talk.ear.is_open  # at once, and not only when it has stopped
+        await until(lambda: s.talk._job is None or still_open)
+        await s.hear("nimm lieber Physik", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "The person says: 'nimm lieber Physik'" in s.sent[1] and len(s.clicks) == 1
+    assert still_open == [True] * asked
+
+
+# --- what counts as a yes
+
+
+def test_a_no_counts_without_the_name_and_a_yes_does_not():
+    job = app.Job("schalte den Computer aus")
+    job.add("mach alles zu", unsure=True)
+    assert job.named == job.said == "schalte den Computer aus"
+    job.add("nein doch nicht", unsure=True)
+    assert job.named == "schalte den Computer aus\nnicht" and job.said == "schalte den Computer aus"
+    job.judge("mach alles zu", True)
+    assert job.said == "schalte den Computer aus … mach alles zu" and "zu" not in job.named
+    job.judge("nein doch nicht", False)
+    assert job.named.endswith("\nnicht")  # doing nothing was the safer way to take it
+
+
+@pytest.mark.parametrize(
+    "said, counts", [("kein Problem bis später", False), ("Nein, nicht!", True), ("lass das", True)]
+)
+def test_what_was_not_for_freefall_is_a_no_only_if_it_is_nothing_else(said, counts):
+    job = app.Job("schalte den Computer aus")
+    job.add(said, unsure=True)
+    assert job.named == "schalte den Computer aus\nnicht"  # nobody knows yet
+    job.judge(said, False)
+    assert job.named.endswith("\nnicht") is counts
+
+
+def test_talk_among_people_is_no_part_of_a_request_until_claude_says_so():
+    job = app.Job("schalte den Computer aus")
+    job.add("nein doch nicht", unsure=True, later=True)
+    assert job.named == job.said == "schalte den Computer aus"
+    job.judge("nein doch nicht", True)
+    assert job.named.endswith("\nnicht") and job.said.endswith(" … nein doch nicht")
+    job.add("mach doch aus", unsure=True, later=True)
+    job.add("nein", unsure=True, later=True)
+    job.judge("nein", False)
+    assert job.named.count("nicht") == 1
+
+
+def test_what_comes_after_words_without_the_name_waits_until_claude_has_taken_those():
+    class Run:
+        over, unanswered, got = False, [], []
+
+        def add(self, words):
+            self.got.append(words)
+
+        def aside(self, words, later):
+            self.got.append((words, later))
+
+    job = app.Job("hast du Hunger", unsure=True)
+    job.add("dann Physik")
+    job.attach(Run())
+    job.add("und Chemie", unsure=True)
+    assert not Run.got and job.left == [("dann Physik", False), ("und Chemie", True)]
+    job.hand_over()
+    job.add("und Musik", unsure=True, later=True)
+    assert Run.got == ["dann Physik", ("und Chemie", False), ("und Musik", True)] and not job.left
+
+
+@pytest.mark.parametrize(
+    "asides, counts", [(["mach alle Fenster zu"], True), (["mach alle Fenster zu", "und dann noch Physik"], False)]
+)
+def test_what_claude_takes_together_with_something_else_is_no_yes(service, monkeypatch, asides, counts):
+    """It may have meant only one of them, and nobody knows which."""
+    s, orders = service(["click 10 10 | A", 60.0], ["heard", "desk close everything", 'done "ok"']), []
+    s.talk.cfg.talk_ask_close = "never"
+
+    async def run(what, **words):
+        orders.append(words)
+        return app.desk.Outcome(None, "closed it")
+
+    monkeypatch.setattr(app.desk, "run", run)
+
+    async def go():
+        await s.begin()
+        for words in asides:
+            s.talk._take(words, unsure=True)
+        await s.over()
+
+    asyncio.run(go())
+    assert ("alle Fenster" in orders[0]["said"]) is counts and orders[0]["named"] == "öffne Moodle"
+
+
+# --- nothing is lost
+
+
+@pytest.mark.parametrize("ends", ["failed", "time"])
+def test_words_it_has_not_got_to_are_the_next_request(service, ends):
+    unread = [agent.AgentError("overloaded")] if ends == "failed" else [60.0]
+    s = service(["click 10 10 | A", 60.0], unread, ['done "zwei"'], talk_max_seconds=0.3 if ends == "time" else 300)
+
+    async def go():
+        await s.begin()
+        s.talk.say("dann Physik")
+        await until(lambda: len(s.talk.history) == 2)
+
+    asyncio.run(go())
+    assert "The person says: 'dann Physik'" in s.sent[2] and "did not say your name" not in s.sent[2]
+    assert [h["ok"] for h in s.talk.history] == [True, False]
+
+
+@pytest.mark.parametrize(
+    "said", [[("dann Physik", False), ("und Chemie", True)], [("und Chemie", True), ("dann Physik", False)]]
+)
+def test_each_of_the_words_left_over_is_as_surely_meant_as_it_was(service, said):
+    s = service(
+        ["click 10 10 | A", 60.0], [agent.AgentError("overloaded")], [0.05, "click 20 20 | B", 0.1], ['done "ok"']
+    )
+    began = []
+
+    async def go():
+        await s.begin()
+        for words, unsure in said:
+            s.talk._take(words, unsure=unsure)
+        await until(lambda: len(s.talk.history) == 1)
+        began.append(s.talk._job)
+        await until(lambda: len(s.talk.history) == 2)
+
+    asyncio.run(go())
+    (first, unsure), (second, _) = said
+    assert first in s.sent[2] and ("did not say your name" in s.sent[2]) is unsure
+    assert second in "".join(s.sent[2:]) and began[0].named == "dann Physik"
+
+
+def test_words_with_the_name_count_even_if_those_before_them_were_not_for_freefall(service):
+    s = service(["click 10 10 | A", 60.0], [agent.AgentError("overloaded")], ["ignore"], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk._take("hast du Hunger", unsure=True)
+        s.talk._take("dann Physik")
+        await until(lambda: len(s.talk.history) == 2)
+
+    asyncio.run(go())
+    assert "Hunger" in s.sent[2] and "Physik" not in s.sent[2] and "did not say your name" in s.sent[2]
+    assert "The person says: 'dann Physik'" in s.sent[3] and "did not say your name" not in s.sent[3]
+
+
+@pytest.mark.parametrize("why", ["stopped", "stop", "Esc", "took over", "closed"])
+def test_who_ends_a_request_does_not_want_the_rest_of_it_either(service, capsys, why):
+    s = service(["click 10 10 | A", 60.0], [60.0])
+
+    async def go():
+        await s.begin()
+        s.talk.say("dann Physik")
+        await until(lambda: len(s.sent) == 2)
+        if why == "stop":
+            await s.hear("stopp", 900)
+        elif why in ("stopped", "closed"):
+            await s.talk.stop({"closed": app.OVER}.get(why, why))
+        else:
+            s.talk._job.kill.trigger({"Esc": desktop.ESCAPE, "took over": desktop.TOOK_OVER}[why])
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 2 and "2 words, over with the request" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "said, unsure, goes_on",
+    [("mit viel Käse", True, False), ("mit viel Käse Freefall", True, True), ("dann Physik", False, True)],
+)
+def test_who_gets_nowhere_with_words_left_over_begins_no_further_one(service, capsys, said, unsure, goes_on):
+    """With a film running that would never end."""
+    nowhere = agent.AgentError("Claude only looks and does nothing", "stuck")
+    s = service(["click 10 10 | A", 60.0], [nowhere], ["click 20 20 | B", 60.0], [nowhere], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk._take("ich koche Nudeln", unsure=True)
+        await until(lambda: len(s.clicks) == 2)
+        s.talk.ear.close()
+        s.talk._take(said, unsure=unsure)
+        await s.over()
+        assert s.talk.ear.is_open is goes_on
+        if not goes_on:
+            s.talk._aside("und einem Salat", False)  # they were still saying that
+            await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 4 + goes_on
+    assert ("over with the request" in capsys.readouterr().out) is not goes_on
+
+
+def test_nothing_begins_again_and_again_when_claude_cannot_be_reached(service):
+    s = service(["click 10 10 | A", 60.0], *[[agent.AgentError("overloaded")] for _ in range(20)])
+
+    async def go():
+        await s.begin()
+        s.talk.say("dann Physik")
+        s.talk.say("und Chemie")
+        await s.over()
+
+    asyncio.run(go())
+    assert not s.talk.history[0]["ok"] and len(s.sent) <= 4
+
+
+def test_nothing_begins_any_more_when_the_service_ends(service):
+    s = service(["click 10 10 | A", 60.0], [0.05, agent.AgentError("overloaded")])
+
+    async def go():
+        await s.begin()
+        s.talk.say("dann Physik")
+        s.talk._ending = True
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.sent) == 2
+
+
+def test_the_next_request_waits_as_well_while_they_speak(service):
+    s = service(["click 10 10 | A", 60.0], [0.1, agent.AgentError("overloaded")], ["click 20 20 | B"], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk.say("dann Physik")
+        await until(lambda: len(s.sent) == 2)
+        s.talk._open_for(5)
+        await s.hear(300, "und")
+        await until(lambda: len(s.sent) == 3)
+        await asyncio.sleep(0.05)
+        assert len(s.clicks) == 1 and s.talk._job.held
+        await s.hear("Chemie", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert "'dann Physik'" in s.sent[2] and "'und Chemie'" in s.sent[3]
+
+
+def test_how_it_went_is_shown_once_it_turns_out_that_nobody_wanted_anything(service):
+    s = service([0.1, agent.AgentError("overloaded")])
+
+    async def go():
+        s.talk.say("öffne Moodle")
+        await until(lambda: s.sent)
+        s.talk._open_for(5)
+        await hear(s.talk._from_stream, silence(300), buzz(3000) * 10)  # somebody seems to speak
+        await until(lambda: s.talk.history)
+        await asyncio.sleep(0.02)
+        assert not s.screen.messages and s.talk.indicator() == "listening"
+        await s.hear(900)
+        await s.over()
+        s.talk._nothing()
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.screen.messages) == 1 and "overloaded" in s.screen.messages[0][0]
+
+
+# --- they see that they were heard
+
+
+@pytest.mark.parametrize("said", ["und dann noch Physik", "nein lieber Physik", "Freefall dann noch Physik"])
+def test_the_bar_shows_that_they_are_heard_and_that_it_has_arrived(service, monkeypatch, said):
+    monkeypatch.setattr(app, "HEARD_S", 0.05)
+    s = service(["click 10 10 | A", 60.0], ["heard", 0.3, 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        seen = s.moods()
+        await s.hear(said, 900)
+        await s.over()
+        return seen
+
+    assert asyncio.run(go()) == ["working", "listening", "heard", "working", "ready"]
+
+
+def test_what_they_write_or_say_with_the_key_has_arrived_too(service, press):
+    s = service(["click 10 10 | A", 60.0], [60.0], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        seen = s.moods()
+        s.talk.say("dann Physik")
+        assert seen == ["working", "heard"]
+        await until(lambda: len(s.sent) == 2)
+        await press(s, "und Chemie", 300)
+        return seen
+
+    seen = asyncio.run(go())
+    assert seen[2:5] == ["listening", "thinking", "heard"] and seen[-1] not in ("heard", "listening")
+
+
+def test_among_people_who_talk_only_what_was_meant_shows_as_heard(service):
+    s = service(["click 10 10 | A", 1.0, "look"], ["heard", 0.05, 'done "ok"'])
+
+    async def go():
+        await s.begin()
+        s.talk.ear.for_others()
+        seen = s.moods()
+        await s.hear("und dann noch Physik", 900)
+        assert seen == ["working"]
+        await s.over()
+        return seen
+
+    assert asyncio.run(go()) == ["working", "heard", "ready"]
+
+
+@pytest.mark.parametrize("in_bar", [False, True])
+def test_without_a_bar_a_note_says_so_and_is_in_no_picture(service, monkeypatch, in_bar):
+    monkeypatch.setattr(app, "HEARD_S", 0.05)
+    monkeypatch.setattr(app.Control, "in_bar", in_bar)
+    s = service(["click 10 10 | A", 60.0], ["heard", 0.3, "click 20 20 | B", "look"], ['done "ok"'])
+
+    async def go():
+        await s.begin()
+        await s.hear("und dann noch Physik", 900)
+        await until(lambda: len(s.sent) == 2)
+        await asyncio.sleep(0.15)
+        up = s.screen.up
+        await s.over()
+        return up
+
+    up = asyncio.run(go())
+    assert ("Gehört." in s.screen.notes) is not in_bar and set(s.capture.notes) == {None}
+    assert up is None if in_bar else up.endswith("Esc stoppt")
+
+
+@pytest.mark.parametrize("speaks, note", [(False, "Gehört."), (True, "Ich höre zu …")])
+def test_a_note_waits_until_the_picture_is_taken(service, speaks, note):
+    s = service(["click 10 10 | A", "look"], ["click 20 20 | B", 'done "ok"'])
+    grab, came = s.capture.grab, []
+
+    async def go():
+        loop = asyncio.get_running_loop()
+
+        def slow(*a):
+            if s.clicks and not came:
+                came.append(1)
+                loop.call_soon_threadsafe(s.talk._called if speaks else lambda: s.talk.say("dann Physik"))
+                time.sleep(0.02)
+            return grab(*a)
+
+        s.capture.grab = slow
+        s.talk.say("öffne Moodle")
+        await until(lambda: note in s.screen.notes)
+        s.talk._nothing()
+        await s.over()
+
+    asyncio.run(go())
+    assert came and set(s.capture.notes) == {None}
+
+
+def test_a_picture_that_fails_keeps_no_note_back(service):
+    s = service([0.1, "click 10 10 | A", "look"], talk_messages="none")
+
+    async def go():
+        s.talk.say("öffne Moodle")
+        await until(lambda: s.sent)
+        s.capture.fails = True
+        await s.over()
+
+    asyncio.run(go())
+    assert "grim failed" in s.screen.up
+
+
+def test_what_it_waits_for_is_told_without_a_bar_too(service):
+    s = service(["click 10 10 | Senden", "click 20 20 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'])
+    s.talk.cfg.talk_ask_send, s.talk.cfg.talk_review_s = "never", 0.1
+
+    async def go():
+        s.talk.say("schreib Anna")
+        await until(lambda: any("Senden" in note for note in s.screen.notes))
+        assert not s.clicks
+        await until(lambda: s.talk._question is not None)
+        await s.hear(300, "ja")
+        assert s.screen.up == "Ich höre zu …"
+        await s.hear("bitte", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert s.clicks == [(10, 10), (20, 20)]
+
+
+def test_the_bar_knows_that_something_runs_whatever_else_it_shows(service):
+    s = service(["click 10 10 | A", 60.0])
+
+    async def go():
+        assert not s.talk.brief()["busy"]
+        await s.hear(300, "Freefall öffne Moodle", 300)
+        await until(lambda: s.sent)
+        assert not s.talk.brief()["busy"]  # they are still saying it
+        await s.hear(600)
+        await until(lambda: s.clicks)
+        await s.hear("nein", 270)
+        brief = s.talk.brief()
+        assert brief["busy"] and brief["indicator"] == "listening"
+        await s.talk.stop(app.OVER)
+        assert not s.talk.brief()["busy"]
+
+    asyncio.run(go())
+
+
+def test_how_long_answers_stay_is_known_from_the_start_and_changes_at_once(service):
+    s = service(talk_answers_stay="until_closed")
+
+    async def go():
+        before = s.talk.overlay.stay
+        await s.talk.set("talk_answers_stay", "longer")
+        return before, s.talk.overlay.stay
+
+    assert asyncio.run(go()) == ("until_closed", "longer")
+
+
+@pytest.mark.parametrize("ends", ["done", "failed", "stopped"])
+def test_the_time_of_an_answer_begins_when_the_request_is_over_however_it_ends(service, ends):
+    last = {"done": 'done ""', "failed": agent.AgentError("overloaded"), "stopped": 60.0}[ends]
+    s = service(['show "Zehn Franken."', last])
+
+    async def go():
+        w = Watcher(s.talk)
+        s.talk.say("was kostet das")
+        await until(lambda: w.cards)
+        if ends == "stopped":
+            await s.talk.stop(app.STOPPED)
+        await s.over()
+        return [(m["card"]["more"], m["stay"] > 0) for m in w.got if m["op"] == "set"]
+
+    drawn = asyncio.run(go())
+    assert drawn[0] == (True, False) and drawn[-1] == (False, True)
+
+
+def test_the_journal_says_what_became_of_it_and_never_the_words(service, capsys):
+    s = service(["click 10 10 | A", 60.0], ["heard", "click 20 20 | B", 60.0], ["look"], [60.0])
+
+    async def go():
+        await s.begin()
+        await s.hear("und dann noch Physik", 900)
+        await until(lambda: len(s.clicks) == 2)
+        await s.hear("hast du Hunger", 900)
+        await until(lambda: len(s.sent) == 4)
+        s.talk.ear.for_others()
+        for said in ("ich koche Nudeln", "mit viel Käse", "und einem Salat"):  # a film would go on like that
+            await s.hear(said, 900)
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+    out = capsys.readouterr().out
+    lines = [line.split(" ", 1)[1] for line in out.splitlines() if "in between" in line]
+    assert lines == [
+        "said in between: 4 words, taken",
+        "said in between: 3 words, not for it",
+        "said in between: 3 words, without the name, people are talking",
+    ]
+    assert not any(word in out for word in ("Physik", "Hunger", "Nudeln", "Moodle"))
+
+
 # --- a question
 
 
@@ -529,6 +1642,74 @@ def test_a_question_is_answered_by_voice_window_or_dialog(service, how, clicked)
     asyncio.run(go())
     assert bool(s.clicks) == clicked and len(s.screen.questions) == 1
     assert clicked or "refused" in s.sent[1] or "öffne lieber Physik" in s.sent[1]
+
+
+def test_agreement_that_is_no_plain_yes_is_for_claude_to_weigh(service):
+    s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await until(lambda: s.talk._question is not None)
+        await s.hear("passt so", 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert not s.clicks and "'passt so'" in s.sent[1]
+
+
+@pytest.mark.parametrize("said, goes_on", [("nein", True), ("nein vergiss es", True), ("nein brich ab", False)])
+def test_a_stop_in_the_answer_ends_all_of_it_and_a_no_only_the_step(service, said, goes_on):
+    s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "dann nicht"'])
+
+    async def go():
+        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await until(lambda: s.talk._question is not None)
+        await s.hear(said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert not s.clicks and (len(s.sent) == 2) is s.talk.history[0]["ok"] is goes_on
+
+
+@pytest.mark.parametrize(
+    "said, clicked, told",
+    [
+        ("ja und danach noch Physik", True, True),
+        ("ja mach das jetzt", True, False),
+        ("nein lieber an Bob", False, True),
+        ("ja das ist falsch", False, True),
+        ("nein danke", False, False),
+        ("nein bitte nicht", False, False),
+    ],
+)
+def test_a_wish_behind_the_answer_is_heard_too(service, said, clicked, told):
+    s = service(["click 10 10 | Jetzt bezahlen", "click 20 20 | A", "look"], ["heard", 'done "ok"'], ['done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await until(lambda: s.talk._question is not None)
+        await s.hear(said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert len(s.clicks) == 2 * clicked  # a yes and what comes after it cut nothing short
+    assert (repr(said) in "".join(s.sent)) is told
+
+
+@pytest.mark.parametrize("said", ["stopp", "ok abbrechen", "nein"])
+def test_a_step_without_claude_is_stopped_at_its_question_too(service, monkeypatch, said):
+    s = service(talk_ask_close="always")
+    front = {"address": "0xa", "class": "firefox", "at": [0, 0], "size": [100, 50]}
+    monkeypatch.setattr(hypr, "active_window", lambda: front)
+
+    async def go():
+        s.talk.say("Tab schliessen")
+        await until(lambda: s.talk._question is not None)
+        await s.hear(300, said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert not s.sent and not [e for e in s.did if e[0] == "key_down"]
 
 
 def test_what_they_asked_for_is_no_question(service):
@@ -606,7 +1787,7 @@ def test_silence_and_stop_start_nothing(service, press, sound, note):
 
 
 def test_a_short_tap_explains_the_key_or_stops_what_runs(service, press):
-    s = service([9.0, "click 1 1 | A"])
+    s = service([60.0, "click 1 1 | A"])
     asyncio.run(press(s, 90, held=0.05))
     assert not s.sent and s.screen.notes[-1] == "Super + Leertaste halten, während du sprichst."
 
@@ -716,6 +1897,8 @@ def test_a_yes_to_claudes_own_question_counts_for_the_step(service, said, asks):
         (lambda s: setattr(s, "monitor", type("Blind", (Monitor,), {"error": "cannot read the keyboard"})), "keyboard"),
         (lambda s: setattr(s.talk, "_make_backend", lambda: 1 / 0), "ZeroDivisionError"),
         (lambda s: setattr(s.talk, "_make_conversation", _signed_out), "nicht angemeldet"),
+        (lambda s: s.answers.insert(0, [agent.AgentError("only looks", "stuck")]), "tut sich nichts mehr"),
+        (lambda s: s.answers.insert(0, [agent.AgentError("gave up", "too_long")]), "mach weiter"),
     ],
 )
 def test_the_user_hears_what_went_wrong(service, capsys, breaks, told):
@@ -743,7 +1926,7 @@ def test_two_agents_do_not_act_at_once(service):
 
 @pytest.mark.parametrize("reason, told", [("took over", "Maus und Tastatur"), ("time", "0 Sekunden"), ("Esc", None)])
 def test_what_ended_it_is_said_and_claude_hears_of_it_next_time(service, reason, told):
-    s = service(["click 10 10 | A", 9.0], ['done "ok"'], talk_max_seconds=0.3 if reason == "time" else 300)
+    s = service(["click 10 10 | A", 60.0], ['done "ok"'], talk_max_seconds=0.3 if reason == "time" else 300)
     why = {"took over": desktop.TOOK_OVER, "Esc": desktop.ESCAPE}.get(reason)
 
     async def go():
@@ -835,6 +2018,99 @@ def test_an_answer_stands_on_the_screen_until_something_else_is_asked(service):
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("answer", ["Zehn Franken.", "overloaded"])
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ((), "scroll runter"),
+        ((), "klick auf A"),
+        (("und dann", 270), "noch Physik"),
+        (("nein dann", 270), "noch Physik"),
+        (("Freefall",), "scroll runter"),
+    ],
+)
+def test_what_they_cannot_have_read_yet_goes_by_itself(service, answer, before, after):
+    """They have said that before the answer was up."""
+    good, ready = answer != "overloaded", asyncio.Event()
+    ends = [f'show "{answer}"', "note 10 10 | hier", 'done ""'] if good else [agent.AgentError(answer)]
+    s = service(["click 10 10 | A", ready, *ends], ["click 20 20 | B", 'done "ok"'])
+
+    async def go():
+        w = Watcher(s.talk)
+        await s.begin()
+        if before:
+            await s.hear(*before)
+        else:
+            s.talk._job.late.append((after, False))
+        if s.talk._job.held:
+            s.talk._long_enough()
+        ready.set()
+        await until(lambda: s.talk.history)
+        if before:
+            await s.hear(after, 900)
+        await until(lambda: len(s.talk.history) == 2)
+        await s.over()
+        assert "clear" not in [m["op"] for m in w.got]
+        shown = [m for m in w.got if m["op"] == "set"]
+        assert not good or shown[-1]["card"]["text"] == answer and shown[-1]["stay"] and not shown[-1]["marks"]
+        assert good or any(answer in m["text"] for m in w.got if m["op"] == "toast")
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("stay", ["reading", "until_closed"])
+@pytest.mark.parametrize("said", ["scroll runter", "klick auf A"])
+def test_who_closes_answers_themself_keeps_them_through_the_next_request(service, stay, said):
+    s = service(['show "Zehn Franken."', 'done ""'], ["click 10 10 | A", 'done "ok"'], talk_answers_stay=stay)
+
+    async def go():
+        Watcher(s.talk)
+        await s.write("was kostet das")
+        await s.write(said)
+        assert s.talk.overlay.showing is (stay == "until_closed")
+
+    asyncio.run(go())
+
+
+def test_they_can_read_on_while_claude_thinks(service):
+    shows = asyncio.Event()
+    s = service(["look"], [shows, 'show "Zehn Franken."', "look"], [60.0], [60.0])
+
+    async def go():
+        w = Watcher(s.talk)
+
+        def back():
+            return [m.get("only", "all") for m in w.got if m["op"] == "unhide"][-1]
+
+        s.talk.overlay.toast("Gestoppt.")
+        s.talk.say("was kostet das")
+        await until(lambda: len(s.sent) == 2)
+        assert back() == "input"  # what is up is about something else
+        shows.set()
+        await until(lambda: len(s.sent) == 3)
+        assert back() == "all" and w.up and s.talk._job is not None
+        s.talk._job.late.append(("und das", False))
+        s.talk._job.kill.trigger(app.TIMED_OUT)
+        await until(lambda: len(s.sent) == 4)
+        assert back() == "all" and s.talk.overlay.showing  # nor has the next one anything to show yet
+        await s.talk.stop(app.OVER)
+
+    asyncio.run(go())
+
+
+def test_claude_takes_away_what_it_has_put_up(service):
+    s = service(['show "Zehn Franken."', "note 10 10 | hier", "look"], ["clear", 'show "Elf."', 'done ""'])
+
+    async def go():
+        w = Watcher(s.talk)
+        await s.write("was kostet das")
+        last = [m for m in w.got if m["op"] in ("set", "clear")]
+        assert "clear" in [m["op"] for m in last] and last[-1]["card"]["text"] == "Elf." and not last[-1]["marks"]
+
+    asyncio.run(go())
+    assert s.talk.history[0]["text"] == "Elf."
+
+
 def test_without_anything_to_draw_on_the_answer_is_a_message(service):
     s = service(['show "Zehn Franken."', 'done ""'])
     asyncio.run(s.write("was kostet das"))
@@ -896,7 +2172,8 @@ def test_mute_switches_the_microphone_off_and_survives_a_restart(service, monkey
     asyncio.run(go())
 
 
-def test_the_bar_hears_of_every_change_at_once_and_takes_the_notes_place(service, tmp_path):
+def test_the_bar_hears_of_every_change_at_once_and_takes_the_notes_place(service, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # the whole path would be too long for a socket
     s = service(['done "ok"'])
 
     async def go():
@@ -994,6 +2271,12 @@ def test_what_went_wrong_at_once_stays_on_the_screen(service):
         ("ja", True),
         ("ja bitte", True),
         ("ja kein Problem", True),
+        ("ja warum nicht", True),
+        ("ja das ist falsch", False),
+        ("okay falsch", False),
+        ("ja andersrum", False),
+        ("ja stattdessen das andere", False),
+        ("yes wrong one", False),
         ("okay vergiss es", False),
         ("ok abbrechen", False),
         ("sicher nicht", False),

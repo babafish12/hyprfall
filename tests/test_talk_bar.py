@@ -344,3 +344,31 @@ def test_every_text_exists_in_both_languages_with_the_same_gaps():
     assert [sorted(re.findall(r"\{\w+\}", text)) for text in re.findall(r'"[^"]*"', de)] == [
         sorted(re.findall(r"\{\w+\}", text)) for text in re.findall(r'"[^"]*"', en)
     ]
+
+
+def test_the_bar_has_a_word_for_every_mood():
+    moods = {
+        "off",
+        "starting",
+        "ready",
+        "open",
+        "listening",
+        "thinking",
+        "working",
+        "heard",
+        "asking",
+        "problem",
+        "muted",
+    }
+    words = (bar.SOURCE / "WidgetWords.js").read_text("utf-8")
+    said = [set(re.findall(r"(\w+):", block)) for block in re.findall(r"^    word: \{(.*?)\}", words, re.M | re.S)]
+    assert said == [moods, moods]  # why it is "deaf" is said by the microphone
+
+
+def test_that_they_were_heard_looks_like_part_of_the_work():
+    """A pill of another width would jump, and a popout that closes takes "stop" away from under the mouse."""
+    source = {name: (bar.SOURCE / name).read_text("utf-8") for name in ("FreefallWidget.qml", "WidgetPill.qml")}
+    lists = [found for text in source.values() for found in re.findall(r'\["\w+"(?:, "\w+")*\]', text)]
+    assert [('"heard"' in moods) for moods in lists if '"working"' in moods] == [True] * 3
+    assert "opens: busy ||" in source["FreefallWidget.qml"]
+    assert 'case "heard":' in (bar.SOURCE / "WidgetSign.qml").read_text("utf-8")

@@ -17,10 +17,11 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Li
 
 if sys.platform.startswith("linux"):
     from freefall.act.open_linux import App
+    from freefall.talk import interject
     from freefall.talk import listen as listening
     from freefall.talk import quick as q
     from freefall.talk import voice
-    from freefall.talk.listen import Ear, after_name
+    from freefall.talk.listen import Ear, after_name, has_name, stop_by_name
 
 
 # --- the name
@@ -63,10 +64,58 @@ def test_other_words_are_not_the_name(said):
     assert after_name(said, ["Freefall"]) is None
 
 
+def test_the_name_is_found_wherever_it_stands():
+    for said in (
+        "Mach das andere, Freefall",
+        "und dann, Free Fall, das linke",
+        "Freefall?",
+        "Das war gut, Friefall, danke",
+    ):
+        assert has_name(said, ["Freefall"])
+    for said in ("Auf jeden Fall", "Am Freitag vielleicht", "und dann das linke", ""):
+        assert not has_name(said, ["Freefall"])
+
+
 def test_any_name_and_how_it_is_misheard():
     assert after_name("Jarwis mach Musik an", ["Jarvis"]) == "mach Musik an"
     assert after_name("Klod, hallo", ["Claude"]) is None
     assert after_name("Klod, hallo", ["Claude", "Klod"]) == "hallo"  # learned
+
+
+@pytest.mark.parametrize(
+    "said, stop",
+    [
+        ("Das ist falsch, Freefall, stopp!", "stopp!"),
+        ("Das ist das falsche. Free fall, hör sofort auf.", "hör sofort auf."),
+        ("Stopp, Freefall!", "Stopp"),
+        ("Das ist falsch, hör auf, Friefall.", "hör auf"),
+        ("Brich das ab Freefall", "Brich das ab"),
+        ("Es reicht, three fall!", "Es reicht"),
+        ("Stopp, danke, Freefall", ""),
+        ("Stopp, jetzt sofort, Freefall", "Stopp jetzt sofort"),
+        ("Stopp, hey Freefall", "Stopp"),
+    ],
+)
+def test_a_stop_with_the_name_anywhere_is_found(said, stop):
+    assert stop_by_name(said, ["Freefall"]) == stop
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Vergiss es, Freefall, das andere",
+        "Lass das Freefall machen",
+        "Hör auf Freefall und mach Musik an",
+        "Stopp den Timer, Freefall",
+        "Mach das andere auf, Freefall",
+        "Ich glaube, Freefall stoppt",
+        "Stopp, der Freitag",
+        "Stopp!",  # nobody said the name
+        "",
+    ],
+)
+def test_the_name_and_something_else_is_no_stop(said):
+    assert stop_by_name(said, ["Freefall"]) == ""
 
 
 # --- the ear
@@ -86,6 +135,8 @@ class Heard:
             on_early=lambda words, named: self.log.append(("early", words, named)),
             on_said=lambda words, named: self.log.append(("said", words, named)),
             on_nothing=lambda: self.log.append("nothing"),
+            on_aside=lambda words, crowded: self.log.append(("aside", words, crowded)),
+            on_voice=lambda on: self.log.append(("voice", on)),
             **more,
         )
 
@@ -103,6 +154,30 @@ def listen(*parts, opened=0.0, **more):
         return await h.hear(300, *parts)
 
     return asyncio.run(go())
+
+
+def seconds_written(h):
+    """How much sound the ear has turned into text, each time it did."""
+    seconds, write = [], h.voice.transcribe
+
+    async def transcribe(pcm, rate):
+        seconds.append(len(pcm) / 2 / rate)
+        return await write(pcm, rate)
+
+    h.voice.transcribe = transcribe
+    return seconds
+
+
+def slowly(h, takes):
+    """Its words become text only after so many chunks of sound."""
+    write = h.voice.transcribe
+
+    async def transcribe(pcm, rate):
+        for _ in range(takes):
+            await asyncio.sleep(0)
+        return await write(pcm, rate)
+
+    h.voice.transcribe = transcribe
 
 
 def test_the_name_and_a_request_in_one_breath():
@@ -190,14 +265,7 @@ def test_the_words_are_there_when_a_silence_has_become_a_pause(takes, at_the_pau
 
     async def go():
         h = Heard()
-        write = h.voice.transcribe
-
-        async def transcribe(pcm, rate):
-            for _ in range(takes):
-                await asyncio.sleep(0)
-            return await write(pcm, rate)
-
-        h.voice.transcribe = transcribe
+        slowly(h, takes)
         sound, then = silence(300) + h.voice.say("Freefall öffne Firefox") + silence(1200), None
         for i in range(0, len(sound), CHUNK):
             h.ear.feed(sound[i : i + CHUNK])
@@ -223,14 +291,8 @@ def test_a_breath_after_the_name_changes_nothing():
 
 def test_next_to_people_who_talk_only_their_pauses_are_looked_at():
     async def go():
-        h, looks = Heard(), []
-        write = h.voice.transcribe
-
-        async def transcribe(pcm, rate):
-            looks.append(len(pcm))
-            return await write(pcm, rate)
-
-        h.voice.transcribe = transcribe
+        h = Heard()
+        looks = seconds_written(h)
 
         async def looks_at(*parts):
             before = len(looks)
@@ -306,6 +368,554 @@ def test_what_is_dropped_is_never_reported():
         return await h.hear(1000)
 
     assert not [e for e in asyncio.run(go()) if e[0] == "said"]
+
+
+# --- beside a request
+
+
+def an_ear_beside_a_request(**more):
+    usual = {
+        "aside": lambda: True,
+        "turns": interject.turns,
+        "bare": lambda words: interject.stops(words, named=False),
+    }
+    return Heard(**usual | more)
+
+
+def beside(*parts, crowd=False, opened=0.0, **more):
+    """What the ear reports of somebody who speaks while a request runs."""
+
+    async def go():
+        h = an_ear_beside_a_request(**more)
+        if crowd:
+            h.ear.for_others()
+        if opened:
+            h.ear.open_for(opened)
+        return await h.hear(300, *parts)
+
+    return asyncio.run(go())
+
+
+def without_the_voice(log):
+    return [e for e in log if e[0] != "voice"]
+
+
+HEARD, SILENT = ("voice", True), ("voice", False)
+
+
+def test_what_is_said_beside_a_request_is_passed_on_when_they_are_silent():
+    assert beside("das linke Fenster bitte", 600) == [HEARD]
+    assert beside("das linke Fenster bitte", 1000) == [HEARD, ("aside", "das linke Fenster bitte", False), SILENT]
+
+
+def test_all_of_it_is_passed_on_with_its_pauses_and_what_no_look_had_reached():
+    long = " ".join(f"w{n}" for n in range(12))  # 2.9 seconds
+    assert beside(long, 400, "und dann", 300, "das andere", 1000)[1] == ("aside", f"{long} und dann das andere", False)
+
+
+@pytest.fixture
+def no_first_look(monkeypatch):
+    """The one at what has hardly begun."""
+    monkeypatch.setattr(listening, "GLANCE_S", 99)
+
+
+def test_every_part_gets_one_first_look():
+    async def go(*parts, crowd=False, **more):
+        h = an_ear_beside_a_request(**more)
+        if crowd:
+            h.ear.for_others()
+        seconds = seconds_written(h)
+        await h.hear(300, *parts, 1000)
+        return [s for s in seconds if s < listening.GLANCE_S + 0.35]  # there is silence in front of it
+
+    long = "das linke Fenster dort drüben neben dem anderen"
+    assert len(asyncio.run(go(long))) == len(asyncio.run(go("das linke Fenster"))) == 1
+    assert len(asyncio.run(go(long, 300, "und das rechte", 300, long))) == 3
+    assert asyncio.run(go(long, aside=lambda: False)) == asyncio.run(go(long, crowd=True)) == []
+
+
+def test_who_is_silent_already_gets_the_whole_look_at_once():
+    async def go():
+        h = an_ear_beside_a_request()
+        seconds = seconds_written(h)
+        await hear(h.ear.feed, silence(300), h.voice.say("stopp") + buzz(Voice.LOWEST_HZ) * 3, silence(180))
+        return len(seconds), h.log[1]
+
+    assert asyncio.run(go()) == (1, "called")
+
+
+def test_a_short_one_becomes_text_only_once_and_a_long_one_once_as_a_whole(no_first_look):
+    async def go(*parts):
+        h = an_ear_beside_a_request()
+        seconds = seconds_written(h)
+        await h.hear(300, *parts, 1000)
+        return seconds, h.log[1][1]
+
+    seconds, words = asyncio.run(go("das linke Fenster"))
+    assert len(seconds) == 1 and words == "das linke Fenster"
+    seconds, words = asyncio.run(go("das linke", 300, "das ist", 300, "besser so"))
+    assert len(seconds) == 4 and seconds[-1] > 2.5 and words == "das linke das ist besser so"
+
+
+def test_a_noise_before_or_after_it_costs_nothing_more(no_first_look):
+    async def go(*parts):
+        h = an_ear_beside_a_request()
+        seconds = seconds_written(h)
+        sounds = {"knock": buzz(3000) * 4, "rustle": buzz(3000) * 10, "words": h.voice.say("das linke Fenster")}
+        await hear(h.ear.feed, silence(300), *(sounds.get(p) or silence(p) for p in parts), silence(1000))
+        return len(seconds), without_the_voice(h.log)
+
+    said = [("aside", "das linke Fenster", False)]
+    assert asyncio.run(go("knock", 300, "words")) == asyncio.run(go("words", 300, "knock")) == (1, said)
+    assert asyncio.run(go("rustle", 300, "words")) == (2, said)  # what it was is known only from a look
+    assert asyncio.run(go("knock")) == (0, [])
+
+
+def test_soft_words_are_not_lost_though_each_of_them_is_too_short_for_a_look():
+    async def go(*parts):
+        h = an_ear_beside_a_request()
+
+        async def transcribe(pcm, rate):
+            return f"{len(pcm) / 2 / rate:.0f} s"
+
+        h.voice.transcribe = transcribe
+        sounds = {"soft": buzz(900) * 4, "clear": buzz(700) * 24}
+        await hear(h.ear.feed, silence(300), *(sounds[p] + silence(300) for p in parts), silence(1000))
+        return h.log
+
+    assert asyncio.run(go("soft")) == []  # that was a knock
+    assert asyncio.run(go("soft", "soft", "soft")) == [HEARD, ("aside", "2 s", False), SILENT]
+    assert asyncio.run(go("clear")) == [HEARD, ("aside", "1 s", False), SILENT]
+    assert asyncio.run(go("clear", "soft", "soft", "soft")) == [HEARD, ("aside", "3 s", False), SILENT]
+    assert asyncio.run(go("soft", "soft", "soft", "clear")) == [HEARD, ("aside", "3 s", False), SILENT]
+
+
+@pytest.mark.parametrize("said", ["Okay super danke", "ja", "Ja genau", "mhm okay"])
+def test_agreement_goes_nowhere(said):
+    assert without_the_voice(beside(said, 1000)) == []
+
+
+def test_whoever_has_the_ear_can_want_agreement_too():
+    assert beside("okay", 1000, idle=lambda words: False) == [("aside", "okay", False)]
+
+
+@pytest.mark.parametrize("made_of_it", ["", "[cough]", "Mm-hmm."])
+def test_a_noise_beside_a_request_is_nothing(made_of_it):
+    async def go():
+        h = an_ear_beside_a_request()
+
+        async def transcribe(pcm, rate):
+            return made_of_it
+
+        h.voice.transcribe = transcribe
+        return await h.hear(300, "x y z", 1000)
+
+    assert asyncio.run(go()) == [HEARD, SILENT]
+
+
+def test_with_the_name_everything_is_as_it_always_is_and_as_fast():
+    for parts in (
+        ("Freefall öffne Firefox", 1000),
+        ("Freefall öffne Moodle", 390, "und logge dich ein", 1000),
+        ("Freefall", 900, "öffne Firefox", 1000),
+        ("Freefall scroll runter", 420),
+    ):
+        quick = {"quick": lambda words: words == "scroll runter", "pause_ms": 700}
+        assert without_the_voice(beside(*parts, **quick)) == listen(*parts, **quick)
+
+
+def test_who_has_called_is_no_voice_beside_the_request_any_more():
+    assert beside("Freefall öffne Firefox", 300)[:3] == [HEARD, "called", SILENT]
+    assert HEARD not in beside("und jetzt Physik", 1000, opened=5)  # for us from the first sound on
+
+
+@pytest.mark.parametrize("before", ["das ist so", "danach öffnest du dann bitte noch die Physik"])
+def test_what_came_before_the_name_is_passed_on_first(before):
+    """It may have been to somebody else, or half of what they want."""
+    log = beside(before, 300, "Freefall und dann Mathe", 1000)
+    assert log[:3] == [HEARD, "called", SILENT]
+    assert log[-2:] == [("aside", before, False), ("said", "und dann Mathe", True)]
+    log = beside(before, 300, "Freefall und dann Mathe", 1000, aside=lambda: False)
+    assert log[-1] == ("said", "und dann Mathe", True) and not [e for e in log if e[0] == "aside"]
+
+
+@pytest.mark.parametrize("before", ["okay", "ja genau"])
+def test_agreement_before_the_name_goes_nowhere_either(before):
+    log = beside(before, 300, "Freefall und dann Mathe", 1000)
+    assert log[-1] == ("said", "und dann Mathe", True) and not [e for e in log if e[0] == "aside"]
+
+
+def test_what_came_before_the_name_costs_no_time():
+    async def go(*parts):
+        h = an_ear_beside_a_request()
+        slowly(h, 6)
+        return await h.hear(300, *parts)
+
+    def silent_until_said(*parts):
+        times = range(690, 1200, 30)
+        return next(ms for ms in times if ("said", "und Mathe", True) in asyncio.run(go(*parts, ms)))
+
+    before = "danach öffnest du dann bitte noch die Physik", 300
+    assert silent_until_said(*before, "Freefall und Mathe") == silent_until_said("Freefall und Mathe")
+
+    async def stop():
+        h = an_ear_beside_a_request()
+        write = h.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            if len(pcm) / 2 / rate > 2:
+                await asyncio.sleep(3600)
+            return await write(pcm, rate)
+
+        h.voice.transcribe = transcribe
+        return (await h.hear(300, "das ist doch alles ganz falsch so wie das da", 300, "Freefall stopp", 420))[-1]
+
+    assert asyncio.run(stop()) == ("said", "stopp", True)
+
+
+def test_what_seemed_a_stop_and_is_none_takes_along_what_came_before_it():
+    log = without_the_voice(beside("das linke Fenster", 300, "stopp", 180, "den Timer", 1000))
+    assert log[0] == "called" and log[-2:] == ["nothing", ("aside", "das linke Fenster stopp den Timer", False)]
+
+
+def test_whether_what_is_being_said_has_the_name_in_it():
+    async def go(*parts):
+        h = an_ear_beside_a_request()
+        await h.hear(300, *parts)
+        return h.ear.named
+
+    assert asyncio.run(go("Freefall das linke und dann noch das rechte bitte"))  # without a pause
+    assert asyncio.run(go("nein Freefall das andere", 180))
+    assert asyncio.run(go("das linke", 300, "mach das Freefall", 300, "und dann noch", 180))
+    assert not asyncio.run(go("nein das linke", 180))
+    assert not asyncio.run(go("Freefall das linke", 1000))  # that is over
+
+
+def test_a_correction_counts_at_once():
+    log = beside("nein nicht das andere", 300)
+    assert log[:3] == [HEARD, "called", SILENT]
+    assert beside("nein nicht das andere", 1000)[-1] == ("said", "nein nicht das andere", False)
+
+
+def test_a_correction_holds_with_its_first_word_even_if_they_go_on_and_on():
+    at_once = "nein um", 60, "neun"  # 0.8 seconds, and there is more to come
+    assert beside(*at_once) == [HEARD, "called", SILENT]
+    assert beside("das linke Fenster", 300, *at_once)[-2:] == ["called", SILENT]
+    assert beside("Freefall um", 60, "neun") == [HEARD, "called", SILENT]
+    assert beside("und dann um", 60, "neun") == [HEARD]
+    assert beside(*at_once, crowd=True) == beside(*at_once, aside=lambda: False) == []
+    long = "nein um neun Uhr ist es doch wirklich viel besser als um zehn"
+    assert without_the_voice(beside(long, 1000)) == ["called", "pause", ("early", long, False), ("said", long, False)]
+
+
+@pytest.mark.parametrize("half", ["No.", "Free fall", "Stop"])
+@pytest.mark.parametrize("words", ["w1 w2 w3 w4 w5 w6 w7 w8 w9", "w1 w2 w3"])
+def test_half_a_word_holds_only_until_more_is_known(half, words):
+    async def go():
+        h = an_ear_beside_a_request()
+        looks = iter([half])
+
+        async def transcribe(pcm, rate):
+            return next(looks, "Nobody knows where that is")
+
+        h.voice.transcribe = transcribe
+        log = list(await h.hear(300, words, 180))
+        return log, await h.hear(1000), h.ear.named
+
+    log, all_of_it, named = asyncio.run(go())
+    assert log == [HEARD, "called", SILENT, "nothing", HEARD] and not named
+    assert all_of_it[5:] == [("aside", "Nobody knows where that is", False), SILENT]
+
+
+def test_who_must_not_be_heard_now_is_dropped_with_the_first_word():
+    async def go():
+        h = an_ear_beside_a_request()
+        h.ear._on_called = h.ear.forget  # the screen is locked
+        return await h.hear(300, "nein um", 60, "neun")
+
+    assert asyncio.run(go()) == [HEARD, SILENT]
+
+
+def test_a_correction_after_a_pause_takes_what_came_before_with_it():
+    log = without_the_voice(beside("das linke Fenster", 300, "nein das rechte", 1000))
+    assert log[0] == "called" and log[-1] == ("said", "das linke Fenster nein das rechte", False)
+    log = beside("das linke Fenster", 300, "nein das rechte", 1000, aside=lambda: False)
+    assert log[-1] == ("said", "nein das rechte", False)
+
+
+def test_a_correction_that_becomes_text_only_after_its_end_is_one_too():
+    async def go():
+        h = an_ear_beside_a_request()
+        await h.hear(300, "das linke Fenster", 300)
+        slowly(h, 40)
+        return await h.hear("nein das rechte", 3000)
+
+    assert asyncio.run(go()) == [HEARD, ("said", "das linke Fenster nein das rechte", False), SILENT]
+
+
+def test_a_stop_after_something_else_is_only_a_stop():
+    assert beside("das ist so", 300, "stopp", 1000)[-1] == ("said", "stopp", False)
+    assert beside("nein, das nicht.", 300, "stopp", 420, pause_ms=1500)[-1] == ("said", "stopp", False)
+    assert beside("was machst du da, stopp", 420, pause_ms=1500)[-1] == ("said", "stopp", False)
+    assert beside("und dann sagt der Mann neben mir auf einmal, stopp", 1000)[1][0] == "aside"
+
+
+@pytest.mark.parametrize(
+    "parts, stop",
+    [
+        (["das ist falsch, Freefall, stopp"], "stopp"),
+        (["stopp, Freefall!"], "stopp"),
+        (["es reicht, Friefall"], "es reicht"),
+        (["wir machen dann doch lieber das andere Fenster, Freefall, stopp"], "stopp"),  # after the first look
+        (["es reicht jetzt", 300, "Freefall"], "es reicht jetzt"),
+        (["Freefall, mach das zu, nein, Freefall, stopp"], "stopp"),
+    ],
+)
+def test_a_stop_with_the_name_somewhere_else_is_said_to_freefall(parts, stop):
+    log = beside(*parts, 1100)
+    assert log[-1] == ("said", stop, True) or log[-2:] == [("said", stop, True), SILENT]
+    assert not [e for e in log if e[0] == "aside"]
+
+
+def test_the_name_in_the_middle_of_something_else_changes_nothing():
+    said = "mach es, Freefall, das andere"
+    assert beside(said, 1000) == [HEARD, ("aside", said, False), SILENT]
+
+
+@pytest.mark.parametrize("before", ["das andere Fenster", "danach öffnest du dann bitte noch die Physik"])
+@pytest.mark.parametrize("after", [["Freefall"], ["Freefall bitte"], ["Freefall", 300, "bitte danke"]])
+def test_what_they_want_may_come_before_the_name(before, after):
+    """Then the name does not make it surely theirs: they may have spoken to
+    somebody else and call freefall now."""
+    log = beside(before, 300, *after, 1000)
+    every = " ".join([before, *(p for p in after if isinstance(p, str))])
+    assert log[-2:] == ["nothing", ("aside", every, False)] and not [e for e in log if e[0] == "early"]
+    assert beside(*after, 1000)[-1] == ("said", " ".join(every.split()[len(before.split()) + 1 :]), True)
+
+
+def test_whoever_only_wants_it_to_stop_does_not_wait_long():
+    slow = {"pause_ms": 1500}
+    assert beside("hör sofort auf", 420, **slow)[-1] == ("said", "hör sofort auf", False)
+    assert beside("Freefall es reicht", 420, **slow)[-1] == ("said", "es reicht", True)
+    assert beside("das ist falsch, Freefall, stopp", 420, **slow)[-1] == ("said", "stopp", True)
+    assert beside("hör sofort auf", 420, aside=lambda: False, **slow)[-1][0] == "said"  # there is a question to answer
+    assert beside("lass das", 420, **slow)[-1][0] == "early"  # without the name that may be anything
+    assert listen("Freefall es reicht", 420, **slow)[-1][0] == "early"  # and there is nothing to stop
+
+
+def test_an_aside_starts_nothing_ahead_even_if_text_takes_long():
+    async def go():
+        h = an_ear_beside_a_request()
+        slowly(h, 6)  # 240 ms of silence are over before that
+        return await h.hear(300, "das linke Fenster", 330, "und dann noch eins", 1000)
+
+    assert not [e for e in asyncio.run(go()) if e == "pause" or e[0] == "early"]
+
+
+def test_whether_it_is_wanted_is_asked_when_somebody_begins_to_speak():
+    runs = iter([True, False])  # the request ends while they speak
+    log = beside("das linke Fenster", 300, "und das rechte", 1000, "noch etwas", 1000, aside=lambda: next(runs))
+    assert log == [HEARD, ("aside", "das linke Fenster und das rechte", False), SILENT]
+
+
+# --- beside a request, among other people
+
+
+def test_among_people_who_talk_a_correction_may_be_anybodys():
+    assert beside("nein nicht das", 1000, crowd=True) == [("aside", "nein nicht das", True)]
+    assert beside("stopp mal", 1000, crowd=True)[-1] == ("said", "stopp mal", False)
+    assert beside("Freefall nein", 1000, crowd=True)[-1] == ("said", "nein", True)
+
+
+def test_among_people_who_talk_what_came_before_the_name_may_be_anybodys(monkeypatch):
+    before = ("aside", "das linke Fenster", True)
+    assert beside("das linke Fenster", 300, "Freefall", 1000, crowd=True)[-2:] == [before, ("said", "", True)]
+    assert beside("das linke Fenster", 300, "Freefall bitte", 1000, crowd=True)[-2:] == [
+        before,
+        ("said", "bitte", True),
+    ]
+    assert beside("es reicht", 300, "Freefall", 1000, crowd=True)[-1] == ("said", "es reicht", True)
+    monkeypatch.setattr(listening, "TALK_S", 1.5)
+    log = beside("und so geht der Film immer weiter", 300, "Freefall das linke", 1000, crowd=True)
+    assert log[-1] == ("said", "das linke", True) and not [e for e in log if e[0] == "aside"]
+
+
+def test_somebody_who_adds_things_is_no_crowd():
+    async def go():
+        h = an_ear_beside_a_request()
+        for n in range(listening.OTHERS + 2):
+            await h.hear(300, f"und w{n}", 300, f"mit w{n}", 1000)
+        asides = [e for e in h.log if e[0] == "aside"]
+        h.ear.for_others()  # Claude says so
+        await h.hear("das war so", 1000)
+        h.ear.for_us()
+        return asides, await h.hear("das linke", 1000)
+
+    asides, log = asyncio.run(go())
+    assert len(asides) == listening.OTHERS + 2 and not any(crowded for _, _, crowded in asides)
+    assert log[-4:] == [("aside", "das war so", True), HEARD, ("aside", "das linke", False), SILENT]
+
+
+def test_a_film_beside_a_request_is_not_written_down(monkeypatch):
+    now = SimpleNamespace(s=0.0)
+    monkeypatch.setattr(listening, "time", SimpleNamespace(monotonic=lambda: now.s))
+    monkeypatch.setattr(listening, "TALK_S", 2.5)
+    film = " ".join(f"w{n % 25}" for n in range(40))  # 10 seconds
+
+    async def go():
+        h = an_ear_beside_a_request()
+        seconds = seconds_written(h)
+        h.ear.for_others()
+        for now.s in (30, 60, 90, 120):  # so it stays a crowd for as long as it runs
+            await h.hear(300, film, 1000)
+        assert not h.log and max(seconds) < 2.5
+        await h.hear("das linke", 1000)
+        now.s = 200
+        return await h.hear(film, 1000)
+
+    assert asyncio.run(go()) == [("aside", "das linke", True), HEARD, ("aside", film, False), SILENT]
+
+
+# --- beside a request, and something comes in between
+
+
+def test_a_voice_that_is_dropped_is_over():
+    async def go(drop, *parts):
+        h = an_ear_beside_a_request()
+        await h.hear(300, "das linke Fenster", *parts)
+        drop(h.ear)
+        return await h.hear(1500)
+
+    assert asyncio.run(go(Ear.forget)) == asyncio.run(go(Ear.forget, 400)) == [HEARD, SILENT]
+    assert asyncio.run(go(Ear.record)) == [HEARD, SILENT]
+
+
+@pytest.mark.parametrize("chunks_later", range(4))
+def test_a_voice_that_is_dropped_right_after_its_last_word_is_over_too(chunks_later):
+    """Its words were just about to become text."""
+
+    async def go():
+        h = an_ear_beside_a_request()
+        slowly(h, 3)
+        await h.hear(300, "das linke Fenster", 300, "und das rechte", 600)
+        while h.ear._now is not None:
+            h.ear.feed(silence(30))
+        for _ in range(chunks_later):
+            await asyncio.sleep(0)
+        h.ear.forget()
+        return await h.hear(300)
+
+    assert asyncio.run(go()) == [HEARD, SILENT]
+
+
+@pytest.mark.parametrize("said, called", [("das linke", False), ("nein das linke", True), ("Freefall das linke", True)])
+def test_speech_to_text_that_fails_leaves_nothing_hanging(said, called):
+    async def go(works):
+        h = an_ear_beside_a_request()
+        write, times = h.voice.transcribe, iter(range(works))
+
+        async def transcribe(pcm, rate):
+            if next(times, None) is None:
+                raise RuntimeError("no memory")
+            return await write(pcm, rate)
+
+        h.voice.transcribe = transcribe
+        return await h.hear(300, said, 180, "und noch viel mehr", 1000)
+
+    assert asyncio.run(go(works=0)) == [HEARD, "nothing", SILENT]
+    assert asyncio.run(go(works=1)) == ([HEARD, "called", SILENT, "nothing"] if called else [HEARD, "nothing", SILENT])
+    then = [HEARD, "called", SILENT, "pause", "nothing"] if called else [HEARD, "nothing", SILENT]
+    assert asyncio.run(go(works=2)) == then
+
+
+def test_what_came_before_the_name_and_cannot_become_text_leaves_nothing_hanging():
+    async def go(drop):
+        h = an_ear_beside_a_request()
+        write = h.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            if len(pcm) / 2 / rate > 2:
+                if not drop:
+                    raise RuntimeError("no memory")
+                await asyncio.sleep(3600)
+            return await write(pcm, rate)
+
+        h.voice.transcribe = transcribe
+        await h.hear(300, "danach öffnest du dann bitte noch die Physik", 300, "Freefall und Mathe", 1000)
+        if drop:
+            h.ear.forget()
+        await h.hear(300)
+        return h.log[-1], len(h.ear._tasks)
+
+    assert asyncio.run(go(drop=False)) == ("nothing", 0)
+    assert asyncio.run(go(drop=True)) == (("early", "und Mathe", True), 0)
+
+
+def test_somebody_who_goes_on_while_the_last_words_become_text_is_one_voice():
+    async def go():
+        h = an_ear_beside_a_request()
+        slowly(h, 40)  # 1.2 seconds
+        return await h.hear(300, "das linke Fenster bitte", 750, "und das rechte auch", 3000)
+
+    assert asyncio.run(go()) == [
+        HEARD,
+        ("aside", "das linke Fenster bitte", False),
+        ("aside", "und das rechte auch", False),
+        SILENT,
+    ]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_whatever_happens_every_call_has_an_end_and_every_voice(seed):
+    """Else a request would be on hold for ever, or the bar would go on
+    looking as if somebody spoke."""
+    pytest.importorskip("numpy")
+    rng = random.Random(seed)
+    sayings = (
+        "Freefall",
+        "Freefall das linke",
+        "nein das rechte",
+        "und Physik",
+        "stopp, Freefall",
+        "stopp",
+        "okay",
+        "",
+    )
+
+    async def go():
+        h = an_ear_beside_a_request(aside=lambda: rng.random() < 0.8)
+
+        async def transcribe(pcm, rate):
+            for _ in range(rng.choice((0, 2, 8, 30))):
+                await asyncio.sleep(0)
+            if rng.random() < 0.1:
+                raise RuntimeError("no memory")
+            return rng.choice(sayings)
+
+        h.voice.transcribe = transcribe
+        for _ in range(40):
+            await h.hear(rng.choice(("eins", "eins zwei drei", 60, 150, 270, 400, 800)))
+            if (what := rng.random()) < 0.08:
+                h.ear.forget()
+                h.log.append("forget")
+            elif what < 0.16:
+                h.ear.open_for(5)
+            elif what < 0.2:
+                h.ear.for_others()
+            elif what < 0.25:
+                h.ear.for_us()
+        return await h.hear(3000)
+
+    log, on_hold = asyncio.run(go()), 0
+    for e in log:
+        if e == "called":
+            on_hold += 1
+        elif e == "forget":
+            on_hold = 0
+        elif e == "nothing" or e[0] == "said":
+            on_hold = max(0, on_hold - 1)
+    assert not on_hold and "called" in log
+    assert [e for e in log if e in (HEARD, SILENT)] == [HEARD, SILENT] * log.count(HEARD)
 
 
 # --- a voice, or something else

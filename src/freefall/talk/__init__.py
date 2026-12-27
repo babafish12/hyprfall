@@ -8,6 +8,7 @@ Hearing
   hotkey.py    the key to hold, bound in the running compositor
   voice.py     whether somebody speaks, also right next to a fan
   listen.py    the microphone all the time: the name, pauses, going on without it
+  interject.py what is said while it works: stop, no, okay
   quick.py     requests so plain that they need no Claude
 
 Doing

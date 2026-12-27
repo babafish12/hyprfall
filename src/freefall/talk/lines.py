@@ -2,9 +2,11 @@
 
 The commands are freefall's own (commands.py), and `desk ...` for the window
 manager (desk.py). `show`, `circle`, `box`, `arrow` and `note` put something on
-the screen for the person to read. Three words end an answer: `look`,
-`done "..."` and `ignore`. Models do not always keep to the letter, so
-bullets, code fences and a sentence in between are no error.
+the screen for the person to read, `clear` takes all of it away. `heard` comes
+first when words said without the name were for freefall, `heard 2` when only
+the second of them were. Three words end an answer: `look` (or `look 20`, in so
+many seconds), `done "..."` and `ignore`. Models do not always keep to the
+letter, so bullets, code fences and a sentence in between are no error.
 """
 
 from __future__ import annotations
@@ -22,6 +24,11 @@ _TRIM = re.compile(r"^(?:[-*•]\s+|\d+[.)]\s+)+")
 _WORD = re.compile(r"([A-Za-z_]+)\b[\s:.]*(.*)$", re.S)
 _QUOTED = re.compile(r'[^"]*"(?:\\.|[^"\\])*"')
 _ESCAPE = re.compile(r"\\(.)")
+# One number, in seconds or minutes. Several would be a place on the screen.
+_WAIT = re.compile(r"(?i)(?:(?:in|after|for|wait)\s+)?(\d+(?:\.\d+)?)\s*(m(?:in(?:ute)?s?)?\b)?(?![\s,]*\d)")
+LONGEST_LOOK_S = 60.0
+# "2", "1 3", "1, 3 and 4", with nothing after them that makes it a sentence.
+_NUMBERS = re.compile(r"[\s#(]*\d+(?:(?:[\s,;&+#]|and\b)+\d+)*(?!\s*\w)")
 
 
 @dataclass(frozen=True)
@@ -48,7 +55,22 @@ class Mark:
 
 @dataclass(frozen=True)
 class Look:
-    """Show me the screen now."""
+    """Show me the screen, now or in so many seconds."""
+
+    seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What somebody said without the name was meant for me, or only what has
+    these numbers."""
+
+    which: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class Clear:
+    """What I have shown and drawn is not right any more: take it away."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +88,10 @@ class Prose:
     text: str
 
 
-def read(raw: str) -> Step | Show | Mark | Look | Done | Ignore | Prose | None:
+Line = Step | Show | Mark | Clear | Look | Heard | Done | Ignore | Prose
+
+
+def read(raw: str) -> Line | None:
     """One line of an answer. None for one that says nothing."""
     text = _TRIM.sub("", raw.strip()).strip("`").strip()
     if not text or not (match := _WORD.match(text)):
@@ -80,11 +105,28 @@ def read(raw: str) -> Step | Show | Mark | Look | Done | Ignore | Prose | None:
         return mark
     if word == "desk" and rest:
         return Step(*_parted(text))
-    if word in ("look", "ignore") and (not rest or rest.startswith("|")):
-        return Look() if word == "look" else Ignore()
+    if word == "look" and (look := _look(rest)) is not None:
+        return look
+    if word == "clear" and not re.match(r"\w", rest):  # "Clear, I will do that" is a sentence
+        return Clear()
+    alone = not re.match(r"\s*\w", text[match.end(1) :])  # else it may be a sentence that begins like that
+    if word == "ignore" and alone:
+        return Ignore()
+    if word == "heard" and ((which := _NUMBERS.match(rest)) or alone or match[1] == word):
+        return Heard(tuple(int(n) for n in re.findall(r"\d+", which[0])) if which else ())
     if word in VERBS | _ALSO and (match[1] == word or re.match(r"[\d\"“']", rest)):
         return Step(*_parted(text))
     return Prose(text)
+
+
+def _look(rest: str) -> Look | None:
+    """`look 20`, also as "look in 20 seconds" or "look again in 1 minute". None
+    for a sentence, such as "look at the page"."""
+    when = re.sub(r"(?i)^(?:again|once more)\b,?", "", rest.partition("|")[0]).strip(' .!()"')
+    if not when:
+        return Look()
+    wait = _WAIT.match(when)
+    return Look(min(float(wait[1]) * (60 if wait[2] else 1), LONGEST_LOOK_S)) if wait else None
 
 
 def _mark(kind: str, rest: str) -> Mark | None:

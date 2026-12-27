@@ -6,13 +6,15 @@ lands on. There is no element table on Linux, so Claude names the target
 the gate stops at becomes a question is up to the user (consent.py).
 
 The user can take the mouse at any time. Freefall then waits until their hands
-are still, looks again and goes on. Esc ends the request for good: nothing more
-is clicked or typed, whatever Claude sends.
+are still, looks again and goes on. While it only waits for something slow, they
+use the computer as they like, go to another window or lock the screen. Esc ends
+the request for good: nothing more is clicked or typed, whatever Claude sends.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import re
 import time
@@ -38,7 +40,7 @@ from ..types import DisplayGeometry, Frame
 from . import consent
 from .desk import has_own_guard, theirs
 from .desk import kind as desk_kind
-from .lines import VERBS, Mark, Show, Step
+from .lines import VERBS, Clear, Mark, Show, Step
 from .open_windows import title
 
 TOOK_OVER = "the user took over with the mouse or keyboard"
@@ -58,9 +60,21 @@ STILL_S = 0.21
 # not yet what the click was for. Then it has to stand still for longer.
 SMALL_DIFF, STILL_SMALL_S = 0.35, 0.45
 SETTLE_MAX_S = 6.0
+SETTLE_SOON_S = 1.5  # the same after a wait, in which it had time enough, and when they have said something
 # A page that comes later than that is noticed while Claude is still thinking.
 WATCH_EVERY_S, LATE_DIFF = 0.1, 0.5
 NOTE_HEIGHT = 70  # the top of the monitor, where freefall's own note comes and goes
+# While it only waits: how often it looks for itself, and how many times in a
+# row nothing may move once something has happened. That grows every time Claude
+# then goes on waiting. An installation pauses all the time, and a conversation
+# has room for only so many pictures.
+GLIMPSE_EVERY_S = 1.0
+RESTS = (1, 3, 5, 8, 12, 15)
+DEAD_LOOKS = 5  # a step of which nothing at all is to be seen in so many has done nothing
+# How much looks clearly different then, in the monitor's own pixels. A cursor
+# that blinks and the pointer come to 280, the least that a command leaves
+# behind, a new prompt, to 440. A percentage that counts comes to 80.
+MOVES, HAPPENS = 60, 360
 BLANK_MAX_S = 2.0  # how long a page may stay empty before that is how it looks
 BLANK = 6  # grey levels between the darkest and the brightest spot of an empty page
 TOOLBARS = 150  # what a browser has above the page
@@ -70,7 +84,9 @@ _NO_TITLE = re.compile(r"(?i)(?:untitled|ohne titel|unbenannt|sans titre|new tab
 QUIET_S = 0.35
 HANDS_OFF_S = 0.8  # after a click or a key of their own: they may not be done
 QUIET_MAX_S = 45.0  # this long at it, and they have taken over
+PATIENCE_S = 3.0  # the same when nothing was run: then the picture is taken while they work
 BACK_S = 1.5  # how long the question may take to vanish from the screen
+HEAR_OUT_S = 2.0  # so long what sends, deletes or pays waits for somebody who is speaking right then
 AROUND = (90, 30)  # what has to look the same around a click the user agreed to
 SETTLED_DIFF = 0.25  # mean difference of two small grey pictures; a blinking cursor stays below
 CHANGED_DIFF = 0.02
@@ -85,6 +101,8 @@ PICTURE_LIMITS, PICTURE_LIMITS_BEFORE_4_7 = (2576, 4784), (1568, 1568)
 # answer takes a second longer.
 QUICK_TOKENS = 1700
 KEYBOARD_VERBS = {"type", "press", "hold"}
+SAID_MORE = "the person has said something new"
+NOT_NOW = f"not run, {SAID_MORE}"
 
 # "delete" is Backspace in freefall's own key names (a Mac keyboard). Here it
 # is the key with that word on it.
@@ -128,6 +146,9 @@ class Seen:
     zooms: list[bytes] = field(default_factory=list)
     changed: bool = True
     still: bool = True  # False: it kept moving, as a video does
+    waited: float = 0.0  # so many seconds before that, for something slow
+    locked: bool = False  # nothing was to be seen: the lock screen was up all the time
+    about: str = ""  # what Claude has to know of the window it waits for, if that is out of sight
 
 
 def picture_edge(display: DisplayGeometry, max_edge: int, model: str) -> int:
@@ -210,9 +231,45 @@ class Closer:
 
 MARK_ROOM = 3  # picture pixels between the target and the line around it
 
+
+class Stir:
+    """What happens while a request only waits, on the screen or in a title. To
+    and fro, as a cursor blinks, is rest as well."""
+
+    def __init__(self, before, differs: Callable[..., float]):
+        self._differs = differs  # how much two of them do, as MOVES and HAPPENS count it
+        self._seen = 0
+        self.start(before)
+
+    def start(self, before) -> None:
+        """Whatever looks different from this has happened."""
+        self._looks = [before]  # and what it has looked like of late
+        self._happened, self._rests = False, 0  # so many times in a row nothing has moved
+
+    def see(self, now) -> None:
+        self._seen, self._rests = self._seen + 1, self._rests + 1
+        if all(self._differs(look, now) >= MOVES for look in self._looks):
+            self._rests, self._looks = 0, [self._looks[0], *self._looks[1:][-3:], now]
+        self._happened = self._differs(self._looks[0], now) >= HAPPENS
+
+    def over(self, rests: int) -> bool:
+        """Something has happened, and then so many times nothing more."""
+        return self._happened and self._rests >= rests
+
+    @property
+    def dead(self) -> bool:
+        """For so long nothing has moved but, at the most, a cursor."""
+        return self._seen > DEAD_LOOKS and not self._happened and len(self._looks) < 3
+
+
 Confirm = Callable[[Command, Verdict, str], Awaitable[bool]]
 Review = Callable[[str, float], Awaitable[bool]]
 HELD_BACK = "the person has stopped it. Do not try another way; say so in done"
+LEAVE_THEM = (
+    "Leave their window in front: look again, or say in done what the title tells you. Bring the other one to the "
+    "front only if the next step of the request needs it."
+)
+THEIRS = "they are working in the window in front: bring yours to the front first, or click where this belongs"
 
 
 async def _wait(what: str, seconds: float) -> bool:
@@ -264,12 +321,14 @@ class Desktop:
         review: Review = _wait,
         announce: Callable[[Command, str], str] = lambda cmd, on: on,  # what `review` is to say about it
         draws: Callable[[], bool] = lambda: True,  # whether anything drawn can be seen
+        resting: Callable[[], None] = lambda: None,  # it only waits for a while: everything may be up again
     ):
         """`where(window)`: the monitor it is on and the longest edge of a
         picture of that one; None to stay with `display`. `review(text, seconds)`
         shows what is about to happen for that long; False when they do not want
         it. It is cancelled when they take the mouse or stop the request."""
         self.words: list[str] = []  # what the user has said that this is about, the newest last
+        self.asides: list[str] = []  # which of these may have been for somebody else
         self.display = display
         self.screen = screen
         self.backend = backend
@@ -296,11 +355,20 @@ class Desktop:
         self._review_s, self._review, self._announce = review_s, review, announce
         self._careful = False  # this step had its pause: their hand on the mouse still stops it
         self._elsewhere = False  # on another monitor since the last look
-        self._draws = draws
+        self._draws, self._resting = draws, resting
+        self.waiting = False  # for something slow
+        self._waited = False  # and nothing was run since
+        self.unwatched = False  # nobody has minded the screen since the last picture
+        self._pauses = 0  # so often in a row a wait ended early, and it was not the end yet
+        self._mine: dict | None = None  # the window it works in, as it was then
+        self._inputs = self._inputs_then = 0  # how often they have used the mouse or the keyboard
+        self._locked = False  # it waits, and the lock screen is up
         self._armed = False  # the user's input counts from now on
         self._touches = 0  # clicks and keys of theirs
         self._moved = self._touched = False  # since the last look: the pointer, and anything that can change the screen
         self._held = False  # the user is speaking: nothing runs
+        self._by_voice = False  # and only that: they are not at the key or in the box
+        self.speaking = False  # somebody is, and it is not known yet whether that changes anything
         self.void = False  # they said something new: the steps on their way are out of date
         self.frame: Frame | None = None
         self._image: Image.Image | None = None  # what Claude has seen last
@@ -321,11 +389,12 @@ class Desktop:
     def _user_input(self, kind: str, keycode: int | None, at: float) -> None:
         if self.killswitch.stopped:
             return
-        if self.asking or self._held:
-            return  # they answer, or they are at the key to speak; Esc twice still stops
+        self._inputs += 1
+        if self.asking or self._held and not self._by_voice or self._locked:
+            return  # they answer, are at the key or in the box, or unlock the screen; Esc twice still stops
         if keycode == KEY_ESCAPE:
             self.stop(ESCAPE)
-        elif self._armed and self._stops_on_touch:
+        elif self._armed and self._stops_on_touch and not self._waited:
             self.stop(TOOK_OVER)
         elif kind in ("mouse_move", "mouse_drag"):
             self._moved = True
@@ -335,12 +404,17 @@ class Desktop:
         if self._armed:
             self._trace(f"the user's own {kind}")  # what it was, never which key
 
-    def hold(self) -> None:
-        """The user speaks: whatever is next waits."""
+    def hold(self, voice: bool = False) -> None:
+        """The user speaks: whatever is next waits. Unless it is only their
+        `voice`, their hands are at the key or in the box, and that is no use of
+        the computer."""
+        self._by_voice = voice and (self._by_voice or not self._held)
         self._held = True
 
     def go_on(self) -> None:
-        self._held = self._touched = self._moved = False
+        if not self._by_voice:
+            self._touched = self._moved = False
+        self._held = self._by_voice = False
 
     async def nobody_speaks(self) -> None:
         """Until they are silent, or what they say makes the steps so far void."""
@@ -351,34 +425,47 @@ class Desktop:
     def waits_for_user(self) -> bool:
         return self.asking or self._reviewing or self._held or self._touched
 
-    async def _hands_off(self, step: bool = True, early: bool = False) -> str | None:
+    async def _hands_off(self, step: bool = True, early: bool = False, patient: bool = True) -> str | None:
         """Wait until the user's hands are still and nobody speaks. A key they
         keep holding would turn everything typed into shortcuts. Why the step
-        must not run after all, or None."""
-        monitor, deadline = self.monitor, time.monotonic() + QUIET_MAX_S
+        must not run after all, or None. Not `patient`: nothing was run, so they
+        may be at work, and it goes on all the same after a moment."""
+        monitor, deadline = self.monitor, time.monotonic() + (QUIET_MAX_S if patient else PATIENCE_S)
         while not self.killswitch.stopped and not (step and self.void):
             quiet = HANDS_OFF_S if self._touched else QUIET_S
             busy = monitor is not None and (monitor.idle_for() < quiet or modifiers_down(monitor))
             if not busy and (not self._held or early):
                 break
             if time.monotonic() > deadline and not self._held:
-                self.stop(TOOK_OVER)
+                if patient:
+                    self.stop(TOOK_OVER)
                 break
             await asyncio.sleep(0.03)
         self._armed, self._moved = True, False
         if self.killswitch.stopped:
             return "stopped"
         if self.void:
-            return "not run, the person has said something new"
+            return NOT_NOW
+        if step and hypr.locked():
+            return "not run, the screen was locked"
         return "not run, the person has used the mouse or the keyboard in between" if self._touched else None
 
     def stop(self, reason: str) -> None:
         self.killswitch.trigger(reason)
 
-    async def _ask(self, cmd: Command, verdict: Verdict) -> bool:
-        kind = consent.kind_of(self._on, verdict.reason, self.words)
+    @property
+    def _surely(self) -> list[str]:
+        """Their words without what may have been for somebody else."""
+        return [words for words in self.words if words not in self.asides]
+
+    def _must_ask(self, kind: str, on: str) -> bool:
+        """What was said aside can take a yes back, but never give one."""
         setting = self.asks.get("close" if kind == "discard" else kind, "unless_said")
-        if not consent.must_ask(setting, kind, self._on, self.words):
+        return any(consent.must_ask(setting, kind, on, words) for words in (self._surely, self.words))
+
+    async def _ask(self, cmd: Command, verdict: Verdict) -> bool:
+        kind = consent.kind_of(self._on, verdict.reason, self._surely)
+        if not self._must_ask(kind, self._on):
             return await self._reviewed(cmd, kind)
         self._clear()
         await asyncio.sleep(0.15)  # what the last step did is on the screen
@@ -386,25 +473,47 @@ class Desktop:
         self.asking = True  # the answer is not a takeover
         try:
             ok = await self._confirm(cmd, verdict, self._on)
+            self.void = self.void and not ok  # whatever was said while it was open: the yes is for this step
         finally:
             self.asking = self._touched = False
             await self._hands_off()
         self._trace(f"asked about {cmd.verb} on {self._on!r} ({kind}): {'yes' if ok else 'no'}")
-        if ok and not self.killswitch.stopped and not await self._as_before(cmd, front, pointer, before):
+        if not ok or self.killswitch.stopped:
+            return ok
+        await self._hear_out(cmd, kind)  # "ja", and at once "nein, doch nicht"
+        there = self.void or await self._as_before(cmd, front, pointer, before)
+        if self.void:
+            self._lost = SAID_MORE
+        elif not there:
             self._lost = "the screen changed while the question was open"
-            return False
-        return ok
+        return not self._lost
+
+    def _is_final(self, cmd: Command, kind: str) -> bool:
+        return consent.is_final(kind, cmd.args.get("text", self.gate.typed_line if kind == "terminal" else None))
+
+    async def _hear_out(self, cmd: Command, kind: str) -> None:
+        """Somebody is speaking right before a step that cannot be taken back,
+        and it can be a no. For a moment only: it may as well be a film."""
+        if kind == "pay" or self._is_final(cmd, kind):
+            until = time.monotonic() + HEAR_OUT_S
+            while self.speaking and not self.void and not self.killswitch.stopped and time.monotonic() < until:
+                await asyncio.sleep(0.02)
+        await self.nobody_speaks()
 
     async def _reviewed(self, cmd: Command, kind: str) -> bool:
-        """The pause before a step that sends or deletes and asks nothing, if
-        they want one. Whether it may run: Esc and "stop" end the request, a
-        hand on the mouse or the keyboard keeps just this step from running,
-        and so does anything they say instead."""
-        if self._review_s <= 0:
-            return True
-        typed = cmd.args.get("text", self.gate.typed_line if kind == "terminal" else None)
-        if not consent.is_final(kind, typed):
-            return True
+        """Whether a step may run that asks nothing."""
+        if self._review_s > 0 and self._is_final(cmd, kind) and not await self._let_pass(cmd, kind):
+            return False
+        await self._hear_out(cmd, kind)
+        if self.void:
+            self._lost = SAID_MORE
+        return not self.void
+
+    async def _let_pass(self, cmd: Command, kind: str) -> bool:
+        """The pause before a step that sends or deletes, for those who want
+        one. Whether it may run: Esc and "stop" end the request, a hand on the
+        mouse or the keyboard keeps just this step from running, and so does
+        anything they say instead."""
         self._clear()
         await asyncio.sleep(0.15)  # what the last step did is on the screen
         front, before, ok = _front(), await self._grab(), False
@@ -423,7 +532,7 @@ class Desktop:
             await asyncio.wait([showing])
         there = ok and await self._still_there(cmd, front, before)
         if self.void:
-            self._lost = "the person has said something new"
+            self._lost = SAID_MORE
         elif not ok or self._moved or self._touched:
             self._lost = HELD_BACK
         elif not there:
@@ -458,26 +567,39 @@ class Desktop:
         return await self._still_there(cmd, front, before)
 
     async def _pause(self, seconds: float) -> None:
-        """A `wait` that a stop cuts short."""
+        """A `wait` that a stop cuts short, and anything they say."""
         end = time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0 and not self.killswitch.stopped:
+        while (left := end - time.monotonic()) > 0 and not self.void and not self.killswitch.stopped:
             await asyncio.sleep(min(left, 0.05))
 
     # --- eyes
 
     def saw(self, view: View) -> Frame:
         """Go by this picture from now on."""
-        frame = self._keep(view.image)
+        frame, front = self._keep(view.image), _in_front()
         self._usual, self._window = view.layers, view.front
+        self._mine = front if front is not None and front["address"] == view.front else None
         return frame
 
-    async def look(self) -> Seen:
-        """The screen, once what the last step did is there and at rest."""
-        await self._hands_off(step=False)
+    async def look(self, wait: float = 0.0, up_to: float = math.inf) -> Seen:
+        """The screen, once what the last step did is there and at rest. `wait`:
+        for something slow, in so many seconds or once it has happened. The lock
+        screen is not looked at: it waits until that is gone, or `up_to`."""
+        waited, locked = await self._sit_out(wait, up_to) if wait > 0 else 0.0, False
+        if self._held:
+            self._resting()  # what they write in may be hidden still
+        await self._hands_off(step=False, patient=not waited and self.last != "")
+        while not self.killswitch.stopped and (locked := hypr.locked()) and waited < up_to:
+            waited += await self._sit_out(0.0, up_to - waited)
+        if self.killswitch.stopped or locked:
+            return Seen(self.frame, changed=False, waited=waited, locked=locked)
         self._clear()
         self._touched = False
         before, last, t0 = self._thumb, self.last, time.monotonic()
-        shows_by, deadline = t0 + SHOWS_WITHIN_S.get(last, 0.3), t0 + SETTLE_MAX_S
+        began, most = t0 - waited, SETTLE_MAX_S
+        if self.void and not last:  # it looks because of their words: nothing on the screen comes from those
+            last, most = "words", SETTLE_SOON_S
+        shows_by, deadline = began + SHOWS_WITHIN_S.get(last, 0.3), max(t0 + SETTLE_SOON_S, began + most)
         await asyncio.sleep(SETTLE_FIRST_S)
         untitled, image = _untitled(), await self._grab()
         small, still_since, blank_until = thumbnail(image), time.monotonic(), None
@@ -499,24 +621,141 @@ class Desktop:
         changed = before is None or diff_score(before, small) >= CHANGED_DIFF
         zooms, self._zooms, self.last = self._zooms, [], ""
         frame, self._elsewhere = self._keep(image), False
-        self._window, self._usual = _front(), self._usual | _layers()
-        self._trace(f"look: {time.monotonic() - t0:.2f} s{'' if changed else ', nothing new'}")
-        self._working()
-        return Seen(frame, zooms, changed, still=now < deadline)
+        out_of_sight, self._usual = self._where_they_are(), self._usual | _layers()
+        after = f" after {waited:.0f} s" if waited else ""
+        self._trace(f"look{after}: {time.monotonic() - t0:.2f} s{'' if changed else ', nothing new'}")
+        if self._held:
+            self._resting()  # they have begun to write since
+        else:
+            self._working()
+        about, self.unwatched = out_of_sight if waited else "", waited > 0
+        return Seen(frame, zooms, changed, still=now < deadline, waited=waited, about=about)
+
+    @property
+    def lingers(self) -> bool:
+        """Since the last step it has only waited, also while Claude looks in between."""
+        return self._waited
+
+    async def _sit_out(self, seconds: float, up_to: float) -> float:
+        """Wait for something slow: so long, or until something has happened on
+        the screen and is at rest again. While they speak or write it does not
+        end by itself, and no picture is taken. Nor while the screen is locked,
+        but then it ends after `up_to`. How long it was."""
+        start, rests, width = time.monotonic(), RESTS[min(self._pauses, len(RESTS) - 1)], self.display.width_pt
+        self._mine = self._mine or _in_front()
+        stir = Stir(self._below_note(self._image), lambda one, other: changed_area(one, other, width))
+        name = Stir(_title(self._mine), lambda one, other: 0.0 if one == other else math.inf)
+        stepped, glimpse_at = self.last != "", start
+        self.waiting = self._waited = True
+        self._resting()
+        try:
+            while not self.killswitch.stopped:
+                now = time.monotonic()
+                over = self.void or not self._held and (now - start >= seconds or stepped and stir.dead)
+                if due := now >= glimpse_at:
+                    self._locked, glimpse_at = hypr.locked(), now + GLIMPSE_EVERY_S
+                if over and not self._locked or self._locked and now - start >= up_to:
+                    break
+                if due and not self._locked and not self._held and await self._glimpse(stir, name, rests):
+                    self._pauses += 1
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            self.waiting = self._locked = False
+        return time.monotonic() - start
+
+    async def _glimpse(self, stir: Stir, name: Stir, rests: int) -> bool:
+        """Freefall looks for itself, with all that it shows on the screen.
+        Whether the wait is over. Something of its own that came or went, an
+        answer or the box, is no reason, and neither is a page that is still
+        empty. That is only known once all of its own is hidden for a moment.
+        If they have gone to another window, what moves is their own work, and
+        only the title of the one it waits for (`name`) counts, or its end."""
+        there = self._mine_now()
+        name.see(_title(there))
+        if self._have_left(_in_front()):
+            return there is None or name.over(rests)
+        with contextlib.suppress(OSError, RuntimeError):  # no picture: the next one will do
+            now = self._below_note(await self._shot())
+            stir.see(now)
+            if stir.over(rests):
+                known, bare = self._below_note(self._image), await self._grab()
+                happened = changed_area(known, self._below_note(bare), self.display.width_pt) >= HAPPENS
+                if happened and not self._blank(bare):
+                    return True
+                stir.start(now)
+                self._resting()
+        return False
+
+    def _at(self, front: dict | None) -> None:
+        """This is the window in front, and it works there."""
+        self._mine, self._window, self._inputs_then = front, (front or {}).get("address"), self._inputs
+
+    def _landed(self, surely: bool) -> None:
+        """Wherever a step brought us, it works there from now on. If the step
+        went nowhere, the window in front may be one they have gone to."""
+        front = _in_front()
+        if surely or not self._have_left(front):
+            self._at(front)
+
+    def _mine_now(self) -> dict | None:
+        """The window it works in as it is now, None if it has been closed."""
+        try:
+            there = hypr.query("clients")  # one behind another in a group is hidden, and there all the same
+        except hypr.HyprlandError:
+            return self._mine
+        return next((window for window in there if window["address"] == (self._mine or {}).get("address")), None)
+
+    def _have_left(self, front: dict | None) -> bool:
+        """They have gone to another window themselves, and the one it works in
+        is not to be seen on any monitor."""
+        mine = (self._mine or {}).get("address")
+        if mine in (None, (front or {}).get("address")) or self._inputs == self._inputs_then:
+            return False
+        try:
+            return all(window["address"] != mine for window in hypr.visible_windows())
+        except hypr.HyprlandError:
+            return False
+
+    def _where_they_are(self) -> str:
+        """Take note of the window in front. If they have left the one it works
+        in, that stays the one, and this is what Claude has to know about it."""
+        if not self._have_left(front := _in_front()):
+            self._at(front)
+            return ""
+        was, now, app = _title(self._mine), self._mine_now(), self._mine.get("class") or "unknown app"
+        self._mine, self._window = now or front, (front or {}).get("address")
+        about = f"They are working in another window now. The one you wait for, {f'{was!r} ({app})' if was else app},"
+        if now is None:
+            return f"{about} has been closed. Leave theirs alone."
+        renamed = "still the same" if _title(now) == was else f"now {_title(now)!r}"
+        return f"{about} is not on the screen. {f'Its title is {renamed}. ' if _title(now) else ''}{LEAVE_THEM}"
 
     async def changes(self) -> None:
-        """Wait until the screen is clearly not what Claude was shown last."""
-        shown = self._below_note(self._image)
-        while diff_score(shown, self._below_note(await self._grab())) < LATE_DIFF:
+        """Wait until the screen is clearly not what Claude was shown last. Not
+        while they speak or write: the box they write in would be gone for every
+        picture."""
+        shown = thumbnail(self._below_note(self._image))
+        while True:
+            if self._held:
+                self._resting()
+            while self._held:
+                await asyncio.sleep(0.02)
+            if diff_score(shown, thumbnail(self._below_note(await self._grab()))) >= LATE_DIFF:
+                return
             await asyncio.sleep(WATCH_EVERY_S)
 
     def _below_note(self, image: Image.Image) -> Image.Image:
+        """That part of it in grey."""
         top = round(NOTE_HEIGHT * image.width / self.display.width_pt)
-        return thumbnail(image.crop((0, top, image.width, image.height)))
+        return image.crop((0, top, image.width, image.height)).convert("L")
 
     async def _grab(self) -> Image.Image:
         if self._hide is not None:
             await self._hide()
+        return await self._shot()
+
+    async def _shot(self) -> Image.Image:
         return await asyncio.to_thread(self.screen.grab, self.display, self.max_edge)
 
     def _blank(self, image: Image.Image) -> bool:
@@ -561,7 +800,10 @@ class Desktop:
         if self.killswitch.stopped:
             return "stopped"
         early = self.early and self._held and _early(step.line)
-        problem = await self._hands_off(early=early) or await self._step(step)
+        problem = await self._hands_off(early=early)
+        self._waited, self._pauses = False, 0  # they could use the computer until now
+        problem = problem or await self._step(step)
+        self.unwatched = False
         if problem is not None:
             self.last = self.last or "failed"  # nothing new to wait for
         if self.killswitch.stopped:
@@ -587,36 +829,50 @@ class Desktop:
             self._zooms.append(await self._zoom(cmd))
             return None
         on = " ".join(step.on.split())[:MAX_ON_CHARS]
-        if cmd.verb in KEYBOARD_VERBS and (front := _front()) != self._window:
-            # A window that opened by itself would get the keys.
-            self._window = front
-            return "not run, another window came to the front"
+        if cmd.verb in KEYBOARD_VERBS:
+            front, known = _in_front(), self._window
+            self._window = (front or {}).get("address")
+            if self._window != known:  # one that opened by itself would get the keys
+                return "not run, another window came to the front"
+            if self._have_left(front):
+                return f"not run, {THEIRS}"
         if cmd.verb == "press" and (own := await self._own_key(cmd.args["keys"])):
             return own
         if self._elsewhere and _target(cmd):
             return "not run, this is another monitor now: look first"
-        self._on = on
-        problem = None
-        for part, judged in in_parts(cmd, on):
-            self._lost, self._careful = "", False
-            await self._uncovered(part)
-            verdict = await self._judge(judged, on) if judged is not None else Verdict("allow")
-            if self.killswitch.stopped:
-                return "stopped"
-            if self._lost:
-                self._window = _front()
-                return f"not run: {self._lost}"
-            if verdict.action == "deny":
-                return f"refused: {verdict.reason}. Do not try another way; say so in done"
-            problem = await self._carry_out(part, frame)
+        if self.unwatched and cmd.verb in ("click", "double", "drag"):
+            if not same_place(self._image, await self._grab(), cmd):
+                return "not run, the screen has changed there since the picture"
+        self._on, problem = on, None
+        parts, ran = in_parts(cmd, on), []
+        for part, judged in parts:
+            problem = await self._hands_off() if ran else None  # they may have said no to the rest of it
+            problem = problem or await self._part(part, judged, frame)
             if problem is not None:
                 break
-        self._window = _front()  # wherever this step brought us
+            ran.append(part)
+        self._landed(problem is None and cmd.verb not in ("move", "wait", "release"))
+        did = f"{cmd.verb} on {on}" if on else cmd.verb
         if problem is None:
-            self.done.append(f"{cmd.verb} on {on}" if on else cmd.verb)
+            self.done.append(did)
             if cmd.verb not in ("move", "wait", "release", "open"):
                 self.last = cmd.verb
+        elif ran:
+            self.done.append(f"{did}, not to its end")
+            problem = f"{_so_far(ran, parts[len(ran)][0])}: {problem.removeprefix('not run, ')}"
         return problem
+
+    async def _part(self, cmd: Command, judged: Command | None, frame: Frame) -> str | None:
+        self._lost, self._careful = "", False
+        await self._uncovered(cmd)
+        verdict = await self._judge(judged, self._on) if judged is not None else Verdict("allow")
+        if self.killswitch.stopped:
+            return "stopped"
+        if self._lost:
+            return f"not run, {self._lost}"
+        if verdict.action == "deny":
+            return f"refused: {verdict.reason}. Do not try another way; say so in done"
+        return await self._carry_out(cmd, frame)
 
     async def _own_key(self, keys: list[str]) -> str:
         """A key that closes something or ends the session in their Hyprland
@@ -629,31 +885,38 @@ class Desktop:
     async def _tell_desk(self, what: str) -> str | None:
         if self._desk is None:
             return "`desk` does not exist here"
-        if not await self._may_desk(what):
-            return "the person said no" if not self.killswitch.stopped else "stopped"
+        if (why := await self._desk_denied(what)) is not None:
+            return why
         outcome = await self._desk(what)
-        self._window = _front()
+        self._landed(outcome.problem is None)
         if outcome.problem is None:
             self.done.append(outcome.what or f"desk {what}")
             self.last = "desk"
             self._follow()
         return outcome.problem
 
-    async def _may_desk(self, what: str) -> bool:
-        """Closing windows and ending the session have a setting of their own."""
+    async def _desk_denied(self, what: str) -> str | None:
+        """Closing windows and ending the session have a setting of their own.
+        Why it does not run, or None."""
         kind = desk_kind(what)
         if self.asks.get(kind, "unless_said") == "unless_said" and has_own_guard(what):
-            return True  # it only does what they have said in full
-        if not kind or not consent.must_ask(self.asks.get(kind, "unless_said"), kind, what, self.words):
-            return True
+            return None  # it only does what they have said in full
+        if not kind or not self._must_ask(kind, what):
+            return None
         self._clear()
         self.asking = True
         try:
             cmd = Command("desk", {}, f"desk {what}")
-            return await self._confirm(cmd, Verdict("confirm", f"desk {kind}"), what)
+            ok = await self._confirm(cmd, Verdict("confirm", f"desk {kind}"), what)
+            self.void = self.void and not ok  # the yes is for this step, as in _ask
         finally:
             self.asking = self._touched = False
             await self._hands_off()
+        if self.killswitch.stopped:
+            return "stopped"
+        if not ok:
+            return "the person said no"
+        return NOT_NOW if self.void else None
 
     def _follow(self) -> None:
         """Another monitor may have the focus now."""
@@ -684,10 +947,12 @@ class Desktop:
         part = part.resize((round(part.width * zoom), round(part.height * zoom)), Image.Resampling.LANCZOS)
         return Closer(encode_jpeg(part, 85), part.width, part.height, round(x0), round(y0), zoom)
 
-    def draw(self, line: Show | Mark) -> None:
-        """Put an answer or a mark on the screen. Claude gives it in pixels
-        of its picture."""
-        if isinstance(line, Show):
+    def draw(self, line: Show | Mark | Clear) -> None:
+        """Put an answer or a mark on the screen, or take all of it away.
+        Claude gives it in pixels of its picture."""
+        if isinstance(line, Clear):
+            self._draw("clear", (), "")
+        elif isinstance(line, Show):
             self._draw("show", (), line.text)
         elif not self._elsewhere:  # else its numbers are for another monitor
             k = self.display.width_pt / self.frame.width
@@ -730,7 +995,7 @@ class Desktop:
         on, unless they were just told that they can stop it like that. Why the
         command must not run after all, or None."""
         if self._careful and (self._moved or self._touched):
-            return f"not run: {HELD_BACK}"
+            return f"not run, {HELD_BACK}"
         return await self._hands_off()
 
     async def _interrupted(self, way: Iterator[float]) -> bool:
@@ -781,7 +1046,7 @@ class Desktop:
             verdict = replace(verdict, action="confirm", reason=why)
         verdict = await self.gate.finalize(cmd, verdict)
         if verdict.action == "allow" and verdict.reason.endswith("(confirmations off)"):  # else _ask has seen to it
-            await self._reviewed(cmd, consent.kind_of(on, verdict.reason, self.words))
+            await self._reviewed(cmd, consent.kind_of(on, verdict.reason, self._surely))
         return verdict
 
 
@@ -803,6 +1068,14 @@ def same_place(before: Image.Image, now: Image.Image, cmd: Command) -> bool:
     diff = ImageChops.difference(before.crop(box).convert("L"), now.crop(box).convert("L"))
     counts = diff.histogram()
     return sum(counts[32:]) <= 0.02 * sum(counts)
+
+
+def changed_area(before: Image.Image, now: Image.Image, width: float) -> float:
+    """How much clearly looks different, in the own pixels of a monitor that is
+    `width` wide."""
+    if before.size != now.size:
+        return math.inf
+    return sum(ImageChops.difference(before, now).histogram()[32:]) * (width / now.width) ** 2
 
 
 def in_parts(cmd: Command, on: str) -> list[tuple[Command, Command | None]]:
@@ -835,6 +1108,14 @@ def in_parts(cmd: Command, on: str) -> list[tuple[Command, Command | None]]:
     return parts
 
 
+def _so_far(ran: list[Command], missing: Command) -> str:
+    """How far a text has come that is typed in parts."""
+    if missing.args.get("keys") == ["return"]:
+        return "the text is in the field, but Return was not pressed"
+    text = " ".join(part.args["text"] for part in ran if part.verb == "type")
+    return f"typed only as far as {text[-40:]!r}"
+
+
 def asks_here(cmd: Command, on: str) -> str:
     """Why a step asks that the gate would let through, or ""."""
     if cmd.verb in ("click", "double", "type", "press"):
@@ -845,11 +1126,20 @@ def asks_here(cmd: Command, on: str) -> str:
     return ""
 
 
-def _front() -> str | None:
+def _in_front() -> dict | None:
     try:
-        return (hypr.active_window() or {}).get("address")
+        return hypr.active_window()
     except hypr.HyprlandError:
         return None
+
+
+def _front() -> str | None:
+    return (_in_front() or {}).get("address")
+
+
+def _title(window: dict | None) -> str | None:
+    """What Claude may know of it, None for a window that is not there."""
+    return title(window, 100) if window is not None else None
 
 
 def _untitled() -> bool:
