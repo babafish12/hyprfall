@@ -487,7 +487,8 @@ def test_a_wrong_key_keeps_nothing_else_from_working(talk, monkeypatch, tmp_path
     state = asyncio.run(main())
     assert state["phase"] == "problem" and "Super + Leertaste" not in state["problems"][0]
     assert "SUPER + SPACE" in state["problems"][0] and talk.screen.messages == state["problems"]
-    assert not talk._conversation.alive and not talk.control.path.exists()
+    assert talk._conversation is None or not talk._conversation.alive
+    assert not talk.control.path.exists()
 
 
 def test_what_to_do_is_said_for_what_is_switched_on():
