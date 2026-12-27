@@ -51,6 +51,7 @@ class Hyprland:
         self.layers: list[dict] = []
         self.locked = False
         self.done: list[str] = []
+        self.sizes: list[list[int]] = []
         self.refuses = ""
         self._events: asyncio.Queue = asyncio.Queue()
 
@@ -100,6 +101,14 @@ class Hyprland:
             self.on = to[1]
         elif to := re.match(r'window\.move\(\{ workspace = "([^"]+)"', action):
             there["workspace"] = workspace(to[1])
+        elif by := re.match(r"window\.resize\(\{ x = (-?\d+), y = (-?\d+), relative = true", action):
+            if there["fullscreen"]:
+                raise AssertionError("such a window has no size of its own")
+            there["size"] = [old + int(d) for old, d in zip(there["size"], by.groups())]
+            self.sizes.append(there["size"])
+        elif to := re.match(r'window\.(float|pin)\(\{ action = "(\w+)"', action):  # an unknown word switches
+            what = {"float": "floating", "pin": "pinned"}[to[1]]
+            there[what] = {"on": True, "off": False}.get(to[2], not there[what])
         elif action.startswith("window.fullscreen"):
             there["fullscreen"] = 0 if '"unset"' in action else 2 if '"fullscreen"' in action else 1
 
@@ -418,7 +427,8 @@ def test_windows_and_workspaces(desktop):
     there.windows[1]["title"] = "Rechnung 2031 - Mozilla Firefox"
     assert run('focus "rechnung 20…"').what == "went to Firefox" and run("focus spotify").problem is None
     assert run("send 5").what == "moved Spotify to workspace 5" and "follow = true" in there.done[-1]
-    assert run('send "Firefox" 6').problem is None and "follow = false" in there.done[-1]
+    assert run("send 4 silent").problem is None and "follow = false" in there.done[-1]
+    assert run('send "Spotify" 6').problem is None and "follow = false" in there.done[-1]
     assert run('minimize "kitty"').problem is None and open_now(there)[0] == "kitty@special:minimized"
     assert run("bring").what == "brought kitty here" and open_now(there)[0] == "kitty@3"
     assert run("fullscreen on").what == "fullscreen for kitty"
@@ -426,6 +436,43 @@ def test_windows_and_workspaces(desktop):
     assert run("maximize off").what == "normal size for kitty"
     assert "only one monitor" in run("send monitor right").problem
     assert "no workspace 'garden'" in run("workspace garden").problem
+
+
+def test_floating_and_pinned_stay_so_when_asked_twice(desktop):
+    there = desktop(window("kitty", fullscreen=2))
+    for args, floating, pinned in (
+        ("float", True, False),
+        ("float", True, False),
+        ("float off", False, False),
+        ("tile", False, False),
+        ("pin", True, True),  # only what floats can be
+        ("pin", True, True),
+        ("unpin", True, False),
+        ("pin off", True, False),
+    ):
+        assert run(args).problem is None
+        now = there.windows[0]
+        assert (now["floating"], now["pinned"], now["fullscreen"]) == (floating, pinned, 0), args
+
+
+@pytest.mark.parametrize(
+    "args, sizes",
+    [
+        ("resize wider", ["1040x600"]),  # by an eighth of the monitor
+        ("resize smaller", ["560x465"]),
+        ("resize narrower 50", ["750x600"]),
+        ("resize 1200x800", ["1200x800"]),
+        ("resize 50% 100%", ["960x1080"]),
+        ("resize +100 -50", ["900x550"]),
+        ("resize 9000", ["1920x600"]),  # no more than there is
+        ("resize", []),
+        ("resize a lot", []),
+    ],
+)
+def test_sizes(desktop, args, sizes):
+    there = desktop(window("kitty", floating=True, fullscreen=1))
+    problem = run(args).problem
+    assert [f"{w}x{h}" for w, h in there.sizes] == sizes and bool(problem) != bool(sizes)
 
 
 def test_whatever_goes_wrong_becomes_a_problem(desktop, monkeypatch, capsys):

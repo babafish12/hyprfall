@@ -157,7 +157,7 @@ class Desktop:
 
     def _open(self) -> str:
         names = dict.fromkeys(self.name(w) for w in self.windows)
-        return f" Open are: {', '.join(names)}." if names else " No window is open."
+        return f" Open are: {', '.join(names)}" if names else " No window is open"
 
     def _app(self, window: dict) -> App | None:
         ids = own_names(window)

@@ -211,7 +211,7 @@ def _script(line: str) -> str:
 # --- in words
 
 _WAYS = {"l": "left", "r": "right", "u": "up", "d": "down", "t": "up", "b": "down"}
-_SWITCH = {"set": "on", "enable": "on", "on": "on", "unset": "off", "disable": "off", "off": "off"}
+_SWITCH = {"enable": "on", "on": "on", "disable": "off", "off": "off"}  # any other word switches
 
 
 def place(spec: dict) -> str:

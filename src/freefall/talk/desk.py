@@ -28,7 +28,7 @@ PROMPT = """\
 desk close "App"              the app with all its windows, but only one terminal. Also: desk close (the window in front), desk close window "words of its title", desk close all "kitty", desk close workspace 3
 desk focus "App"              also: desk focus left, desk focus last
 desk workspace 3              also: next, previous, back (the one before), empty, special
-desk send "App" 3             its window goes to that workspace; without a name the one in front. Also: desk send monitor right; with silent at the end they stay here
+desk send 3                   the window in front goes to that workspace, and they go along (with silent at the end they stay). Also: desk send "App" 3 (they stay here), desk send monitor right
 desk bring "App"              its window comes to this workspace
 desk fullscreen on            the window in front; desk fullscreen on "App" for another. In the same way: maximize, float, tile, pin, center, group, minimize, move left, swap left, resize smaller, resize wider, resize 1200x800, resize 60% 80% (of the monitor)
 desk monitor right            goes to that monitor
@@ -39,7 +39,7 @@ Windows, workspaces and the session are always for desk, whether you see them or
 CLOSE_S = 2.0  # so long an app may take to close
 ASKS_S = 0.3  # one of them asks something: so long for the others
 LOCK_S = 2.0
-STEP, SMALLEST = 200, 100  # pixels
+STEPS, SMALLEST = 8, 100  # "wider" is by an eighth of the monitor; pixels
 STASH = "special:minimized"
 _WAY = "left|right|up|down"
 
@@ -319,6 +319,7 @@ async def _workspace(order: _Order) -> str:
 
 
 async def _send(order: _Order) -> str:
+    """They go along with the window in front, but not with one that was named."""
     words, desktop = order.words, await Desktop.now()
     stay, follow = words.take("silent|silently|stay"), words.take("follow")
     words.drop("window|fenster")
@@ -329,7 +330,7 @@ async def _send(order: _Order) -> str:
     else:
         raise NotDone('say where to: a number, next, previous, empty, special or monitor right, as in send "App" 3')
     window = desktop.pick(words.name)
-    follows = bool(follow) or not stay and window is desktop.front
+    follows = bool(follow) or not stay and not bare(words.name)
     now = _move(desktop, window, f"{where}, follow = {str(follows).lower()}")
     return f"moved {desktop.name(window)} to {binds.place({'workspace': workspace_of(now)})}"
 
@@ -409,25 +410,42 @@ async def _shift(order: _Order) -> str:
     return f"moved {desktop.name(window)} {way}"
 
 
+_FULL = {1: "maximized", 2: "fullscreen"}
+
+
 async def _fill(order: _Order) -> str:
     """fullscreen, maximize: on, off, or the other way round."""
     wish = order.words.take("on|off")
     desktop = await Desktop.now()
     window = desktop.pick(order.words.name)
-    full, own = int(window.get("fullscreen") or 0), 2 if order.verb == "fullscreen" else 1
-    on = wish == "on" if wish else full != own
-    mode = "fullscreen" if (own if on else full) == 2 else "maximized"  # only the one it is in can be left
-    hypr.dispatch(f'window.fullscreen({{ mode = "{mode}", action = "{"set" if on else "unset"}", {_at(window)} }})')
-    if int(_again(window).get("fullscreen") or 0) != (own if on else 0):
+    full, own = _full(window), 2 if order.verb == "fullscreen" else 1
+    if wish == "off" or not wish and full == own:
+        _in_place(window)
+        return f"normal size for {desktop.name(window)}"
+    hypr.dispatch(f'window.fullscreen({{ mode = "{_FULL[own]}", action = "set", {_at(window)} }})')
+    if _full(_again(window)) != own:
         raise NotDone(f"{desktop.name(window)} did not change")
-    return f"{mode if on else 'normal size'} for {desktop.name(window)}"
+    return f"{_FULL[own]} for {desktop.name(window)}"
+
+
+def _full(window: dict) -> int:
+    return int(window.get("fullscreen") or 0)
+
+
+def _in_place(window: dict) -> dict:
+    """The window, no longer over the whole monitor: like that it has no place
+    and size of its own. Only the way it is in can be left."""
+    if full := _full(window):
+        hypr.dispatch(f'window.fullscreen({{ mode = "{_FULL[full]}", action = "unset", {_at(window)} }})')
+        return _again(window)
+    return window
 
 
 async def _float(order: _Order) -> str:
     on = order.words.take("on|off") != "off" and order.verb == "float"
     desktop = await Desktop.now()
-    window = desktop.pick(order.words.name)
-    hypr.dispatch(f'window.float({{ action = "{"set" if on else "unset"}", {_at(window)} }})')
+    window = _in_place(desktop.pick(order.words.name))
+    hypr.dispatch(f'window.float({{ action = "{"on" if on else "off"}", {_at(window)} }})')
     if bool((now := _again(window)).get("floating")) != on:
         raise NotDone(f"{desktop.name(window)} did not change")
     if on:
@@ -453,11 +471,11 @@ async def _pin(order: _Order) -> str:
     """On every workspace. Only a window that floats can be."""
     on = order.words.take("on|off") != "off" and order.verb == "pin"
     desktop = await Desktop.now()
-    window = desktop.pick(order.words.name)
+    window = _in_place(desktop.pick(order.words.name))
     if on and not window.get("floating"):
-        hypr.dispatch(f'window.float({{ action = "set", {_at(window)} }})')
+        hypr.dispatch(f'window.float({{ action = "on", {_at(window)} }})')
         _into_view(_again(window))
-    hypr.dispatch(f'window.pin({{ action = "{"set" if on else "unset"}", {_at(window)} }})')
+    hypr.dispatch(f'window.pin({{ action = "{"on" if on else "off"}", {_at(window)} }})')
     if bool(_again(window).get("pinned")) != on:
         raise NotDone(f"{desktop.name(window)} did not change")
     return f"{desktop.name(window)} is {'pinned' if on else 'no longer pinned'}"
@@ -465,7 +483,7 @@ async def _pin(order: _Order) -> str:
 
 async def _center(order: _Order) -> str:
     desktop = await Desktop.now()
-    window = desktop.pick(order.words.name)
+    window = _in_place(desktop.pick(order.words.name))
     if not window.get("floating"):
         raise NotDone(f"{desktop.name(window)} is tiled and has no place of its own: float it first")
     hypr.dispatch(f"window.center({{ {_at(window)} }})")
@@ -492,7 +510,7 @@ _RESIZE = {
 async def _resize(order: _Order) -> str:
     desktop = await Desktop.now()
     wish = _size(order.words)
-    window = desktop.pick(order.words.name)
+    window = _in_place(desktop.pick(order.words.name))
     screen = next((m for m in hypr.monitors() if m.get("id") == window.get("monitor")), _monitor())
     sides = (screen["logical_width"], screen["logical_height"])
     wanted = [old if size is None else size(old, side) for size, old, side in zip(wish, window["size"], sides)]
@@ -509,8 +527,8 @@ async def _resize(order: _Order) -> str:
 def _size(words: _Words) -> list[Callable[[int, int], int] | None]:
     """For width and height: what becomes of (the old size, the monitor's)."""
     if way := words.take("|".join(_RESIZE)):
-        step = int(re.sub(r"\D", "", words.take(r"\d{1,4}(?:px)?")) or STEP)
-        return [(lambda old, _, d=sign * step: old + d) if sign else None for sign in _RESIZE[way]]
+        step = int(re.sub(r"\D", "", words.take(r"\d{1,4}(?:px)?")) or 0)
+        return [(lambda old, side, d=d: old + d * (step or side // STEPS)) if d else None for d in _RESIZE[way]]
     numbers = re.split("[x×]", words.take(r"\d{2,5}[x×]\d{2,5}"))
     if len(numbers) != 2:
         numbers = [number for _ in range(2) if (number := words.take(r"[+-]?\d{1,5}(?:px|%)?"))]
