@@ -11,33 +11,34 @@ from typing import Callable
 
 from .. import _hyprland as hypr
 
-CIRCLE = (260, 150)
-UNKNOWN = ("", 1920, 1080)  # Hyprland does not say what monitor this is
+CIRCLE = (140, 54)  # around a button: their mouse is still on the one that started this
+UNKNOWN = {"name": "", "x": 0, "y": 0, "logical_width": 1920, "logical_height": 1080}
 
 
 async def demo(overlay, shows: Callable[[str], None], words: Callable[[str], str]) -> None:
     """About 25 seconds. `shows(indicator)` sets what the bar shows, "" gives
     it back. It ends early when they close the card, and leaves nothing behind,
     also when it is cancelled."""
-    screen, width, height = _monitor()
-    x, y = round(0.3 * width), round(0.62 * height)
-    w, h = CIRCLE
+    monitor = _monitor()
     try:
         shows("listening")
         overlay.toast(words("demo_hears"), "plain", 3.5)
         await asyncio.sleep(3.5)
         shows("thinking")
         await asyncio.sleep(1)
-        overlay.begin(words("demo_asked"), screen)
-        for indicator, text, seconds, mark in (
-            ("working", "demo_answer", 5, None),
-            ("working", "demo_circle", 4.5, ("circle", x - w / 2, y - h / 2, w, h)),
-            ("working", "demo_arrow", 4.5, ("arrow", x + 330, y + 170, x + 118, y + 52)),  # at its lower right
-            ("asking", "demo_asks", 4, None),
+        overlay.begin(words("demo_asked"), monitor["name"])
+        for indicator, text, seconds in (
+            ("working", "demo_answer", 5),
+            ("working", "demo_circle", 4.5),
+            ("working", "demo_arrow", 4.5),
+            ("asking", "demo_asks", 4),
         ):
             shows(indicator)
-            if mark is not None:
-                overlay.mark(*mark, text=words(f"{text}_note"))
+            if text == "demo_circle":
+                circle, arrow = _marks(monitor)
+                overlay.mark("circle", *circle, text=words("demo_circle_note"))
+            elif text == "demo_arrow":
+                overlay.mark("arrow", *arrow, text=words("demo_arrow_note"))
             overlay.say(words(text))
             if await _closed_within(overlay, seconds):
                 return
@@ -61,11 +62,27 @@ async def _closed_within(overlay, seconds: float) -> bool:
     return True
 
 
-def _monitor() -> tuple[str, int, int]:
-    """The one they are at: its name and its size as laid out on the desktop."""
+def _monitor() -> dict:
+    """The one they are at."""
     try:
         monitors = hypr.monitors()
     except hypr.HyprlandError:
         return UNKNOWN
-    here = next((m for m in monitors if m.get("focused")), monitors[0] if monitors else None)
-    return (here["name"], here["logical_width"], here["logical_height"]) if here else UNKNOWN
+    return next((m for m in monitors if m.get("focused")), monitors[0] if monitors else UNKNOWN)
+
+
+def _marks(monitor: dict) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """A circle around their mouse and an arrow to it, which comes from where
+    there is more room. In the lower half if the mouse is on another monitor."""
+    width, height = monitor["logical_width"], monitor["logical_height"]
+    try:
+        x, y = hypr.cursor()
+    except hypr.HyprlandError:
+        x, y = -1.0, -1.0
+    x, y = x - monitor["x"], y - monitor["y"]
+    if not (0 <= x < width and 0 <= y < height):
+        x, y = width / 2, height * 0.62
+    w, h = CIRCLE
+    x, y = min(max(x, w / 2), width - w / 2), min(max(y, h / 2), height - h / 2)
+    across, down = (1 if x < width / 2 else -1), (1 if y < height / 2 else -1)
+    return (x - w / 2, y - h / 2, w, h), (x + 290 * across, y + 190 * down, x + 72 * across, y + 50 * down)

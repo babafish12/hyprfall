@@ -90,11 +90,12 @@ def show(monkeypatch):
     """Play it. `meanwhile(overlay, task)` runs beside it. What was on the
     screen, what the bar showed when, and how long it took."""
 
-    def play(meanwhile=None, monitor=(1536, 960), language="de"):
+    def play(meanwhile=None, monitor=(1536, 960), mouse=(1000, 400), language="de"):
         width, height = monitor
-        there = [{"name": "DP-9", "logical_width": 640, "logical_height": 480}]
-        there += [{"name": "DP-1", "focused": True, "logical_width": width, "logical_height": height}]
+        there = [{"name": "DP-9", "x": 0, "y": 0, "logical_width": 640, "logical_height": 480}]
+        there += [{"name": "DP-1", "focused": True, "x": 640, "y": 9, "logical_width": width, "logical_height": height}]
         monkeypatch.setattr(hypr, "monitors", lambda: there)
+        monkeypatch.setattr(hypr, "cursor", lambda: (640.0 + mouse[0], 9.0 + mouse[1]))
 
         async def main():
             overlay, bar, clock = Overlay(), [], asyncio.get_running_loop().time
@@ -129,13 +130,20 @@ def test_there_is_time_to_read_it(show, language):
         assert until - at >= len(text) / 20, text
 
 
-@pytest.mark.parametrize("size", [(1536, 960), (1280, 800), (3440, 1440), (1080, 1920)])
-def test_the_arrow_points_at_the_circle_and_both_are_on_the_monitor(show, size):
-    overlay, _, _ = show(monitor=size)
+@pytest.mark.parametrize("size", [(1536, 960), (1280, 800), (5120, 1440), (1080, 1920)])
+@pytest.mark.parametrize("at", [(0.7, 0.4), (0.2, 0.9), (0, 0), (0.999, 0.999), (0.999, 0), (-0.1, 0.5), (0.5, 1.2)])
+def test_the_circle_is_around_the_mouse_and_the_arrow_comes_out_of_the_open(show, size, at):
+    mouse = (at[0] * size[0], at[1] * size[1])
+    overlay, _, _ = show(monitor=size, mouse=mouse)
     (x, y, w, h), (x1, y1, x2, y2) = (e[3] for e in overlay.log if e[1] == "mark")
-    assert all(0 < v < size[0] for v in (x, x + w, x1, x2)) and all(0 < v < size[1] for v in (y, y + h, y1, y2))
-    out = ((x2 - x - w / 2) / (w / 2)) ** 2 + ((y2 - y - h / 2) / (h / 2)) ** 2
-    assert 1.0 < out < 1.6 and (x1, y1) > (x2, y2)  # its head just outside of the line, the rest away from it
+    assert 0 <= x and x + w <= size[0] and 0 <= y and y + h <= size[1]
+    if all(0 <= part < 1 for part in at):  # else it is on another monitor
+        assert x <= mouse[0] <= x + w and y <= mouse[1] <= y + h
+    assert 0 < x1 < size[0] and 0 < y1 < size[1]
+    middle = (x + w / 2, y + h / 2)
+    assert 0 < max(abs(x2 - middle[0]) - w / 2, abs(y2 - middle[1]) - h / 2) < 40  # it ends right beside it
+    towards = [(a - m) * (b - m) for a, b, m in zip((x1, y1), (x2, y2), middle, strict=True)]
+    assert min(towards) > 0 and abs(x1 - middle[0]) > abs(x2 - middle[0]) + 100  # and points at it
 
 
 def test_who_closes_the_card_has_seen_enough(show):
@@ -159,24 +167,29 @@ def test_a_stop_ends_it_at_any_time_and_leaves_nothing(show, after):
     assert took == pytest.approx(after) and overlay.nothing_left and bar[-1][1] == ""
 
 
-def test_all_it_wants_to_know_is_the_monitor(monkeypatch):
+def test_all_it_wants_to_know_is_the_monitor_and_where_the_mouse_is(monkeypatch):
     asked = []
 
     def silent(what):
         asked.append(what)
         raise hypr.HyprlandError("no answer")
 
-    for answer in (lambda what: asked.append(what) or [], silent):
+    def nothing(what):
+        asked.append(what)
+        return {"x": 5, "y": 5} if what == "cursorpos" else []
+
+    for answer in (nothing, silent):
         monkeypatch.setattr(hypr, "query", answer)
         overlay = Overlay()
         quickly(demo(overlay, lambda indicator: None, Words("de")))
         assert len(overlay.log) > 8 and overlay.screen == "" and overlay.nothing_left
-    assert asked == ["monitors"] * 2
+    assert asked == ["monitors", "cursorpos"] * 2
 
 
 def test_the_real_overlay_takes_all_of_it(monkeypatch):
     real = pytest.importorskip("freefall.talk.overlay").Overlay
-    monkeypatch.setattr(hypr, "query", lambda what: [])
+    monkeypatch.setattr(hypr, "monitors", list)
+    monkeypatch.setattr(hypr, "cursor", lambda: (700.0, 700.0))
     sent = []
 
     async def main():

@@ -181,6 +181,7 @@ def without_popup(pressed: View | None, released: View | None) -> View | None:
 
 Confirm = Callable[[Command, Verdict, str], Awaitable[bool]]
 Review = Callable[[str, float], Awaitable[bool]]
+HELD_BACK = "the person has stopped it. Do not try another way; say so in done"
 
 
 async def _wait(what: str, seconds: float) -> bool:
@@ -253,6 +254,7 @@ class Desktop:
         self.monitor: UserInputMonitor | None = None
         self._stops_on_touch, self._where = stops_on_touch, where
         self._review_s, self._review, self._announce = review_s, review, announce
+        self._careful = False  # this step had its pause: their hand on the mouse still stops it
         self._elsewhere = False  # on another monitor since the last look
         self._armed = False  # the user's input counts from now on
         self._touches = 0  # clicks and keys of theirs
@@ -376,14 +378,18 @@ class Desktop:
         finally:
             showing.cancel()
             await asyncio.wait([showing])
-        self._trace(f"a pause before {cmd.verb} on {self._on!r} ({kind}): {'went on' if ok else 'held back'}")
+        there = ok and await self._still_there(cmd, front, before)
         if self.void:
             self._lost = "the person has said something new"
-        elif not ok:
-            self._lost = "the person has stopped it. Do not try another way; say so in done"
-        elif not await self._still_there(cmd, front, before):
+        elif not ok or self._moved or self._touched:
+            self._lost = HELD_BACK
+        elif not there:
             self._lost = "the screen changed in the pause before it"
-        return not self._lost
+        self._careful = not self._lost
+        self._trace(
+            f"a pause before {cmd.verb} on {self._on!r} ({kind}): {'went on' if self._careful else 'held back'}"
+        )
+        return self._careful
 
     async def _still_there(self, cmd: Command, front: str | None, before: Image.Image) -> bool:
         """Whether the same window is in front and the place of the click looks
@@ -538,7 +544,7 @@ class Desktop:
         self._on = on
         problem = None
         for part, judged in in_parts(cmd, on):
-            self._lost = ""
+            self._lost, self._careful = "", False
             await self._uncovered(part)
             verdict = await self._judge(judged, on) if judged is not None else Verdict("allow")
             if self.killswitch.stopped:
@@ -569,7 +575,7 @@ class Desktop:
         problem = (await self.executor.execute(cmd, frame)).error
         if problem is not None and self._moved and not self._touched and _target(cmd):
             # Their hand was on the mouse at that very moment, nothing was clicked.
-            if (why := await self._hands_off()) is not None:
+            if (why := await self._after_them()) is not None:
                 return why
             problem = (await self.executor.execute(cmd, frame)).error
         if cmd.verb != "type":
@@ -586,9 +592,17 @@ class Desktop:
             return None
         there = Mapping.for_frame(frame).to_global(*target)
         while await self._interrupted(way(*there)):
-            if (why := await self._hands_off()) is not None:
+            if (why := await self._after_them()) is not None:
                 return why
         return None
+
+    async def _after_them(self) -> str | None:
+        """They came in between before anything was clicked. It waits and goes
+        on, unless they were just told that they can stop it like that. Why the
+        command must not run after all, or None."""
+        if self._careful and (self._moved or self._touched):
+            return f"not run: {HELD_BACK}"
+        return await self._hands_off()
 
     async def _interrupted(self, way: Iterator[float]) -> bool:
         """Go that way. Whether something came in between."""

@@ -19,7 +19,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 HERE = Path(__file__).parent
 SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "freefall" / "talk.sock"
@@ -74,6 +74,24 @@ class Words:
 
 
 T = Words()
+
+
+def in_full():
+    """What is chosen in a row, readable: as it comes, the row cuts it after
+    20 letters, and much sooner beside a long line below the title."""
+
+    def setup(_, item):
+        item.set_child(Gtk.Label(xalign=1, ellipsize=Pango.EllipsizeMode.END, max_width_chars=32))
+
+    def bind(_, item):
+        text, label = item.get_item().get_string(), item.get_child()
+        label.set_label(text)
+        label.set_width_chars(min(len(text), 24))
+
+    factory = Gtk.SignalListItemFactory()
+    factory.connect("setup", setup)
+    factory.connect("bind", bind)
+    return factory
 
 
 class Line:
@@ -249,7 +267,7 @@ class Window(Adw.ApplicationWindow):
         self.meter = Gtk.LevelBar(min_value=0, max_value=1, width_request=260, halign=Gtk.Align.CENTER)
         icon = Adw.ButtonContent(icon_name="microphone-sensitivity-muted-symbolic", label=T("mute"))
         self.mute = Gtk.ToggleButton(child=icon, halign=Gtk.Align.CENTER, tooltip_text=T("mute_about"))
-        self.mute.connect("toggled", lambda b: self._quiet or self.line.send("mute", on=b.get_active()))
+        self.mute.connect("toggled", lambda b: self._quiet or self.line.send("mute", self.on_muted, on=b.get_active()))
         self.stop = Gtk.Button(label=T("stop"), halign=Gtk.Align.CENTER, css_classes=["pill", "destructive-action"])
         self.stop.connect("clicked", lambda _: self.line.send("stop"))
         self.question = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
@@ -286,6 +304,11 @@ class Window(Adw.ApplicationWindow):
     def on_said(self, answer):
         if "error" in answer:
             self.toast(answer["error"])
+
+    def on_muted(self, answer):
+        if "error" in answer:
+            self.toast(answer["error"])
+            self.show_state()  # it must not say "muted" while it listens
 
     def show_state(self):
         if not self.built_for:
@@ -407,6 +430,8 @@ class Window(Adw.ApplicationWindow):
         values = [v for v, _ in options]
         model = Gtk.StringList.new([name for _, name in options])
         row.set_model(model)
+        row.set_list_factory(row.get_factory())  # the list stays as it is
+        row.set_factory(in_full())
 
         def show(value):
             if value not in values:
@@ -599,17 +624,18 @@ class Window(Adw.ApplicationWindow):
         is such a bar, and puts it there or takes it out."""
         row = Adw.SwitchRow(title=T("bar"), subtitle=T("bar_about"), sensitive=False)
 
-        def show(answer):
-            if "error" in answer:
-                self.toast(answer["error"])
-            there = answer.get("available", False)
-            row.set_sensitive(there)
-            row.set_subtitle(T("bar_about" if there else "bar_missing"))
-            self._quiet, before = True, self._quiet
-            row.set_active(answer.get("installed", False))
-            self._quiet = before
+        def ask(action, problem=""):
+            def show(answer):
+                if "error" in answer and action != "status":
+                    ask("status", answer["error"])  # why it did not work stays there, and they can try again
+                    return
+                there = answer.get("available", False)
+                row.set_sensitive(there)
+                row.set_subtitle(GLib.markup_escape_text(problem) or T("bar_about" if there else "bar_missing"))
+                self._quiet, before = True, self._quiet
+                row.set_active(answer.get("installed", False))
+                self._quiet = before
 
-        def ask(action):
             row.set_sensitive(False)
             self.line.send("bar", show, action=action)
 
@@ -626,7 +652,10 @@ class Window(Adw.ApplicationWindow):
         return row
 
     def reset_row(self):
-        return self.button_row("reset", lambda: self.line.send("reset", lambda _: self.toast(T("forgotten"))))
+        def done(answer):
+            self.toast(answer.get("error") or T("forgotten"))
+
+        return self.button_row("reset", lambda: self.line.send("reset", done))
 
     def demo_row(self):
         def started(answer):

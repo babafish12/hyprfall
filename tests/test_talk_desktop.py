@@ -715,25 +715,31 @@ def test_who_speaks_in_the_pause_is_heard_out(pausing):
     assert asyncio.run(go()) is None and desk.backend.clicks
 
 
-def test_what_shows_the_pause_is_gone_before_anything_else_happens(pausing):
-    log = []
+@pytest.mark.parametrize(
+    "ends_it",
+    [
+        lambda desk, monitor: monitor.handle("key_down", 53, False),
+        lambda desk, monitor: monitor.handle("mouse_move", None, False),
+        lambda desk, monitor: setattr(desk, "void", True),  # they said something else
+    ],
+)
+def test_the_pause_ends_at_once_and_what_shows_it_is_gone_before_anything_else(pausing, ends_it):
+    log, ended = [], []
 
     async def review(text, seconds):
         try:
+            await asyncio.sleep(0.2)
+            ended.append(time.monotonic())
+            ends_it(desk, desk.monitor)
             await asyncio.sleep(5)
         finally:
             log.append("gone")
 
     desk = pausing(review=review)
     desk._trace = lambda line: log.append(line.split(":")[-1].strip())
-
-    async def go():
-        running = asyncio.create_task(desk.run(Step("click 640 400", "Senden")))
-        await asyncio.sleep(0.3)
-        desk.stop("test")
-        return await asyncio.wait_for(running, 1)
-
-    assert asyncio.run(go()) == "stopped" and log[0] == "gone" and "held back" in log
+    out = act(desk, ("click 640 400", "Senden"))
+    assert time.monotonic() - ended[0] < 0.5 and out[0] is not None and not desk.backend.events
+    assert log.index("gone") < log.index("held back")
 
 
 def test_the_pause_is_there_without_confirmations_too(pausing):
@@ -814,6 +820,37 @@ def test_it_stops_on_the_spot_and_clicks_nothing(gliding, what, why):
     desk.backend.on_step = lambda n: what(desk, monitor) if n == 3 else None
     out = act(desk, ("click 640 400", "A"))
     assert why in out[0] and desk.backend.at == 0.3 and not desk.backend.events
+
+
+def test_after_the_pause_their_hand_still_stops_it_until_it_is_clicked(pausing):
+    desk = pausing()
+    backend = desk.backend = desk.executor.backend = Gliding()
+
+    def step(n):  # their hand is on the mouse on the first way of each request
+        if n == 3 and len(backend.ways) in (1, 2):
+            desk.monitor.handle("mouse_move", None, False)
+
+    backend.on_step = step
+    out = act(desk, ("click 640 400", "Senden"), ("click 640 400", "Weiter"))
+    assert len(out) == 1 and "has stopped it. Do not try another way" in out[0]
+    assert backend.at == 0.3 and len(backend.ways) == 1 and not backend.events
+    # That goes for this one step. Before the next it only waits for them, as always.
+    assert act(desk, ("click 640 400", "Weiter")) == [None] and len(backend.ways) == 3 and backend.clicks
+
+
+def test_their_hand_at_the_very_end_of_the_pause_counts(pausing, monkeypatch):
+    desk = pausing()
+    grab, looks = desk._grab, []
+
+    async def grabbed():
+        looks.append(1)
+        if desk.shown:  # it is over, and one more look goes before the click
+            desk.monitor.handle("mouse_move", None, False)
+        return await grab()
+
+    monkeypatch.setattr(desk, "_grab", grabbed)
+    out = act(desk, ("click 640 400", "Senden"))
+    assert len(looks) == 2 and "has stopped it" in out[0] and not desk.backend.events
 
 
 def test_it_waits_on_its_way_while_somebody_speaks(gliding):
