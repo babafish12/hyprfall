@@ -1,0 +1,145 @@
+"""The line between the settings window and the running `freefall talk`.
+
+A Unix socket in the user's runtime folder, for this user only. One JSON
+object per line in both directions. The window asks for the state and gets
+every change of it; it sets settings and can write a request instead of
+saying it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+LINE_LIMIT = 1 << 20
+LEVEL_S = 0.1
+SLOW = {"learn", "download"}
+
+
+def socket_path(env: dict[str, str] | None = None) -> Path:
+    env = dict(os.environ) if env is None else env
+    return Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "freefall" / "talk.sock"
+
+
+class Control:
+    def __init__(self, talk, path: Path | None = None):
+        self._talk = talk
+        self.path = path or socket_path()
+        self._server: asyncio.Server | None = None
+        self._watching: set[asyncio.StreamWriter] = set()
+        self._levels: set[asyncio.StreamWriter] = set()
+        self._metering: asyncio.Task | None = None
+        self._slow: set[asyncio.Task] = set()  # answers that take a while
+        self._pending = False
+
+    async def start(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(self.path.parent, 0o700)
+        self.path.unlink(missing_ok=True)  # from a crash; app.only_one says nobody listens on it
+        self._server = await asyncio.start_unix_server(self._client, str(self.path), limit=LINE_LIMIT)
+        os.chmod(self.path, 0o600)
+
+    async def stop(self) -> None:
+        for task in [*self._slow, *([self._metering] if self._metering else [])]:
+            task.cancel()
+        if self._server is not None:
+            self._server.close()
+            for writer in list(self._watching):
+                writer.close()
+            self.path.unlink(missing_ok=True)
+
+    # --- to the window
+
+    def changed(self) -> None:
+        """Send the state soon; several changes at once go out as one."""
+        if self._watching and not self._pending:
+            self._pending = True
+            asyncio.get_running_loop().call_later(0.02, self._send_state)
+
+    def _send_state(self) -> None:
+        self._pending = False
+        if self._watching:
+            state = {"state": self._talk.state()}
+            for writer in list(self._watching):
+                self._put(writer, state)
+
+    def _put(self, writer: asyncio.StreamWriter, message: dict) -> None:
+        if writer.is_closing():
+            self._watching.discard(writer)
+            self._levels.discard(writer)
+            return
+        writer.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+
+    async def _meter(self) -> None:
+        while self._levels:
+            for writer in list(self._levels):
+                self._put(writer, {"level": self._talk.level()})
+            await asyncio.sleep(LEVEL_S)
+
+    # --- from the window
+
+    async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while line := await reader.readline():
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    break
+                if message.get("do") in SLOW:  # they can still press "stop" meanwhile
+                    task = asyncio.create_task(self._reply(message, writer))
+                    self._slow.add(task)
+                    task.add_done_callback(self._slow.discard)
+                else:
+                    await self._reply(message, writer)
+                await writer.drain()
+        except (OSError, ValueError, asyncio.LimitOverrunError):
+            pass
+        finally:
+            self._watching.discard(writer)
+            self._levels.discard(writer)
+            writer.close()
+
+    async def _reply(self, message: dict, writer: asyncio.StreamWriter) -> None:
+        try:
+            answer = await self._do(message, writer)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            answer = {"error": str(exc) or type(exc).__name__}
+        self._put(writer, {"answer": message.get("id"), **answer})
+
+    async def _do(self, message: dict, writer: asyncio.StreamWriter) -> dict:
+        talk, what = self._talk, message["do"]
+        if what == "watch":
+            self._watching.add(writer)
+            return {"state": talk.state()}
+        if what == "levels":
+            if message["on"]:
+                self._levels.add(writer)
+                if self._metering is None or self._metering.done():
+                    self._metering = asyncio.create_task(self._meter())
+            else:
+                self._levels.discard(writer)
+            return {}
+        if what == "set":
+            return {"value": await talk.set(str(message["key"]), message["value"])}
+        if what == "choices":
+            return {"choices": await talk.choices()}
+        if what == "say":
+            talk.say(str(message["text"])[:2000])
+            return {}
+        if what == "stop":
+            await talk.stop("stopped")
+            return {}
+        if what == "answer":
+            talk.answer(bool(message["yes"]))
+            return {}
+        if what == "learn":
+            return {"heard": await talk.learn()}
+        if what == "download":
+            await talk.download(str(message["model"]))
+            return {}
+        if what == "forget":
+            talk.history.clear()
+            self.changed()
+            return {}
+        raise ValueError(f"unknown request {what!r}")

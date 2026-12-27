@@ -1579,6 +1579,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"],
     )
     speech.set_defaults(func=cmd_speech_model)
+    talk = sub.add_parser("talk", help="say what to do: your own Claude Code uses mouse and keyboard (Hyprland)")
+    common(talk)
+    talk.add_argument("--stt", help="on-device speech-to-text: parakeet:v3 (default), whisper:small or whisper:turbo")
+    talk.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    talk.add_argument("--once", metavar="TEXT", help="do this one request, without the key and the microphone")
+    talk.add_argument("--check", action="store_true", help="say what is missing, then exit")
+    talk.set_defaults(func=cmd_talk)
+    window = sub.add_parser("app", help="settings and history of `freefall talk` in a window (Hyprland, GTK)")
+    window.add_argument("--install", action="store_true", help="add it to the app launcher, then exit")
+    window.set_defaults(func=cmd_app)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
@@ -1935,6 +1945,51 @@ def cmd_speech_model(args):
         return 1
     print("ready", flush=True)
     return 0
+
+
+TALK_SETUP = 3  # something is missing: freefall-talk.service then does not start it again
+
+
+def cmd_talk(args) -> int:
+    """Say what to do: the user's own Claude Code does it (talk/app.py)."""
+    from ._hyprland import HyprlandError
+    from .talk import app
+
+    cfg = _config_from_args(args)
+    if args.check or args.once is not None:
+        if found := app.problems(cfg, voice=args.once is None):
+            for problem in found:
+                print_report(problem, first="- ", rest="  ")
+            return TALK_SETUP
+        if args.check:
+            print(f"Ready ({cfg.talk_model}, {app.speech_spec(cfg)}). {app.Talk(cfg).how_to()}.")
+            return 0
+    elif found := app.no_desktop():
+        print(found[0], file=sys.stderr)
+        return TALK_SETUP
+    # Whatever else is missing the service says itself, in its window too: a
+    # wrong setting must not keep it from running, it is where that is put right.
+    try:
+        return asyncio.run(app.main(cfg, args.once, Path(args.config) if args.config else None))
+    except app.SetupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        app.complain([str(exc)])
+        return TALK_SETUP
+    except HyprlandError as exc:  # busy, for one while monitors come and go
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def cmd_app(args) -> int:
+    """The settings window of `freefall talk`, in the system's own Python: that
+    is the one with GTK."""
+    from .talk import launch
+
+    try:
+        return launch.window(install_only=args.install)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return TALK_SETUP
 
 
 def cmd_mcp(args):

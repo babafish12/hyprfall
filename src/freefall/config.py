@@ -100,6 +100,33 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "dexter_url",
         "dexter_allow_cleartext",
         "codex_bin",
+        # `freefall talk` runs on the user's Claude plan, hears the microphone
+        # and acts on the real desktop: a cloned repo has no say in any of it.
+        "talk_hotkey",
+        "talk_model",
+        "talk_effort",
+        "talk_always_listen",
+        "talk_name",
+        "talk_name_variants",
+        "talk_microphone",
+        "talk_pause_ms",
+        "talk_followup_s",
+        "talk_in_calls",
+        "talk_takeover",
+        "talk_max_seconds",
+        "talk_memory_minutes",
+        "talk_quick",
+        "talk_notes",
+        "talk_messages",
+        "talk_instructions",
+        "talk_ask_signin",
+        "talk_ask_send",
+        "talk_ask_delete",
+        "talk_ask_pay",
+        "talk_ask_close",
+        "talk_ask_terminal",
+        "talk_ask_system",
+        "talk_ask_other",
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
@@ -274,6 +301,40 @@ class Config:
     # installed or downloaded by Freefall, and never set by ./freefall.toml.
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+
+    # `freefall talk` (Linux, Hyprland), all of it also in the settings window
+    # (`freefall app`). Hold talk_hotkey and speak ("" = no key), or say
+    # talk_name first with talk_always_listen on. Runs the user's own Claude
+    # Code with talk_model at talk_effort ("" = the model's default). Speech
+    # becomes text on this computer: `stt` if it names an on-device model,
+    # else parakeet:v3.
+    talk_hotkey: str = "SUPER + SPACE"
+    talk_model: str = "claude-sonnet-5-6"
+    talk_effort: str = "low"
+    talk_always_listen: bool = False
+    talk_name: str = "Freefall"
+    talk_name_variants: list[str] = field(default_factory=list)  # how speech-to-text writes the name
+    talk_microphone: str = ""  # as `pactl list sources short` calls it; "" = picked by itself
+    talk_pause_ms: int = 700  # silence that ends a sentence said after the name
+    talk_followup_s: float = 8.0  # after an answer they can go on without the name; 0 = never
+    talk_in_calls: bool = False  # listen for the name while another program records
+    talk_takeover: str = "pause"  # the user's own mouse and keyboard: pause | stop
+    talk_max_seconds: float = 300.0  # per request, without the time a question waits; 0 = no limit
+    talk_memory_minutes: float = 15.0  # how long "it" and "there" mean what came before
+    talk_quick: bool = True  # plain requests such as "scroll down" run without Claude
+    talk_notes: bool = True  # small notes at the top right
+    talk_messages: str = "all"  # answers as desktop notifications: all | problems | none
+    talk_instructions: str = ""  # what Claude should know about the user
+    # Whether a step of that kind asks first: never | unless_said | always.
+    # unless_said: not when the request itself asks for it ("... and log in").
+    talk_ask_signin: str = "unless_said"
+    talk_ask_send: str = "unless_said"
+    talk_ask_delete: str = "unless_said"
+    talk_ask_pay: str = "always"
+    talk_ask_close: str = "unless_said"
+    talk_ask_terminal: str = "unless_said"
+    talk_ask_system: str = "unless_said"
+    talk_ask_other: str = "unless_said"
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for

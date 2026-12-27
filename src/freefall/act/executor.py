@@ -81,6 +81,12 @@ class Executor:
             res.error = type_refusal(len(cmd.args.get("text", "")), limit)
             if res.error:
                 return res
+        refuses = getattr(self.backend, "refuses_text", None)
+        if cmd.verb == "type" and refuses is not None:
+            # Characters this backend cannot type: refused as a whole.
+            res.error = refuses(cmd.args.get("text", ""))
+            if res.error:
+                return res
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))

@@ -4,6 +4,7 @@
   that can exclude apps by bundle id. The GPU scales to the target size, so a
   5K display costs about the same as a 1280 px one.
 - mss: portable fallback (CGWindowListCreateImage on macOS). Scales on CPU.
+- grim (Linux with Hyprland, linux.py): paints password managers black.
 """
 
 from __future__ import annotations
@@ -169,6 +170,13 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
             raise CaptureError("sck is macOS-only; use --capture-backend mss on Windows")
         if prefer == "auto":
             prefer = "mss"
+    if sys.platform.startswith("linux") and prefer in ("auto", "grim"):
+        from .. import _hyprland
+        from .linux import GrimBackend
+
+        if prefer == "grim" or _hyprland.available():
+            return GrimBackend(exclude_bundle_ids)
+        prefer = "mss"
     if prefer in ("auto", "sck", "screencapturekit"):
         try:
             return SCKBackend(exclude_bundle_ids)

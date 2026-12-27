@@ -1,7 +1,8 @@
 """Listen-only OS input monitor: real user input interrupts the agent, Esc x2 kills.
 
 macOS uses a CGEvent tap (kCGEventTapOptionListenOnly); Windows uses
-WH_KEYBOARD_LL / WH_MOUSE_LL hooks. Neither modifies or blocks events. Our own
+WH_KEYBOARD_LL / WH_MOUSE_LL hooks; Linux reads /dev/input (interrupt_linux.py).
+None of them modifies or blocks events. Our own
 injected events carry OUR_TAG and are ignored. On macOS the tap needs Input
 Monitoring permission; without it the tap cannot be created and we warn instead.
 """
@@ -66,6 +67,17 @@ class UserInputMonitor:
                 run_hook(self)
             except Exception as exc:
                 self.error = f"Windows input monitor failed: {exc}"
+                if self._ready.is_set():
+                    self.killswitch.trigger(self.error)
+                self._ready.set()
+            return
+        if sys.platform.startswith("linux"):
+            try:
+                from .interrupt_linux import run_hook
+
+                run_hook(self)
+            except Exception as exc:
+                self.error = f"Linux input monitor failed: {exc}"
                 if self._ready.is_set():
                     self.killswitch.trigger(self.error)
                 self._ready.set()
@@ -135,6 +147,11 @@ class UserInputMonitor:
     def stop(self) -> None:
         if sys.platform == "win32":
             from .interrupt_win import stop_hook
+
+            stop_hook(self)
+            return
+        if sys.platform.startswith("linux"):
+            from .interrupt_linux import stop_hook
 
             stop_hook(self)
             return

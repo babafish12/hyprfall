@@ -236,6 +236,136 @@ freefall notes                                                         # list th
 freefall notes remove Mail                                             # or: freefall notes clear
 ```
 
+## Talk on Linux with Hyprland
+
+`freefall talk` gives a Hyprland desktop the whole thing: say "Freefall" and what you want, or hold a key and speak, and it happens with your real mouse and keyboard. It needs no API key. The agent is the [Claude Code](https://claude.com/claude-code) you have installed, signed in with your own plan; freefall is its ears, eyes and hands. Everything is set in a window of its own, `freefall app`.
+
+<p align="center">
+  <img src="assets/freefall-talk-linux.png" alt="The window of freefall talk on Linux. Left, the overview: ready, the microphone it hears you through, a field to write a request, and the last requests with their answers and times. Right, the voice settings: always listen for the name, the name, practising it, and how long you can go on without it." width="900">
+</p>
+
+```mermaid
+flowchart LR
+  voice["“Freefall, …”<br>or Super+Space held"] --> stt["Speech to text<br>on this computer"]
+  stt -- "a plain command" --> gate
+  stt -- "anything else" --> claude["Your Claude Code<br>one conversation, kept open"]
+  screen["Screenshot<br>password managers black"] --> claude
+  claude -- "one command per line" --> gate["Safety gate<br>asks before risky steps<br>you did not ask for"]
+  gate --> input["Virtual mouse and keyboard"]
+  input --> screen
+```
+
+### Set it up
+
+You need:
+
+- Hyprland with its Lua configuration (tested with 0.57).
+- Claude Code, with `claude` signed in.
+- Python 3.12 or 3.13.
+- `grim`, `zenity`, `notify-send`, `pactl` and `parec` (on Arch: `grim zenity libnotify libpulse`).
+- For the window: GTK 4, libadwaita and PyGObject for the system's own Python (on Arch: `gtk4 libadwaita python-gobject`).
+- Your user in the `input` group: that is how freefall notices that you take the mouse or press Esc.
+
+```bash
+uv tool install --python 3.13 ".[local-stt]"   # in this folder
+freefall speech-model install parakeet:v3      # 670 MB, once, checked by SHA-256
+freefall talk --check                          # says what is missing
+freefall talk                                  # leave it running
+freefall app --install                         # adds "Freefall" to your app launcher
+freefall app                                   # opens the window
+```
+
+To have it ready after every login, copy [`packaging/linux/freefall-talk.service`](packaging/linux/freefall-talk.service) to `~/.config/systemd/user/` and run `systemctl --user enable --now freefall-talk`. After that the window has a switch for it, under System. It keeps the speech model in memory, about 1.1 GB, and one waiting Claude Code, about 150 MB. If something is missing, a notification says what, and it stays off until you start it again. After anything else that ends it, it starts by itself.
+
+### Talk to it
+
+- **Say the name and what to do, in one breath.** "Freefall, open the calendar", "Freefall, answer Anna that I'm ten minutes late", "Freefall, what does this error mean?" Turn it on under Voice, *Always listen for the name*. A note at the top right shows what was understood.
+- **Or hold Super+Space, speak, let go.** That works with and without the name.
+- **Several things at once.** "Go to the course page, log in with the saved password and open Physics" runs to the end: freefall waits for each page, looks at it and goes on.
+- **Go on without the name.** For 8 seconds after an answer you can just continue: "and now the second one", "no, the other Anna". It remembers the conversation for 15 minutes, so "it" and "there" are understood.
+- **Add or correct while it works.** What you say then belongs to the running request.
+- **Stop:** say "stop" (with or without the name), press Esc, or tap Super+Space.
+- **Your mouse and keyboard win.** When you use them, freefall waits until your hands are still, looks again and goes on. It can also stop instead: *When I use the mouse or keyboard*, under Behaviour.
+- **Plain commands run at once,** without Claude: "open Firefox", "scroll down", "new tab", "go back", "undo", "louder", "next song".
+- **Write instead of speaking:** the overview of the window has a field for it, and `freefall talk --once "what is on the screen?"` does one request in a terminal and prints each step.
+
+It understands 25 European languages and answers in yours. Its own notes and questions are in German or English.
+
+### When it asks
+
+A step you asked for just runs. Who says "and log in" is not asked whether to click *Log in*. A risky step you did not mention, such as a *Delete* on the way to something else, comes up as a question; "No" is preselected, and no answer within a minute is a no. You can answer by voice.
+
+For each kind of step there is a setting: signing in, sending and posting, deleting, paying and ordering, closing windows and tabs, commands in a terminal, locking and shutting down, and everything else that looks risky.
+
+| Value | What it means |
+|---|---|
+| `"unless_said"` | Ask only if your own words did not ask for it. The default, except for paying. What is written on a page never counts as your words. |
+| `"always"` | Ask every time. The default for paying and ordering. |
+| `"never"` | Never ask. |
+
+### How fast it is
+
+| What you say | First step | Done |
+|---|---:|---:|
+| "Scroll down", "open Firefox" | 0.2 s | 0.2 s |
+| "Click Save" | 0.7 to 0.9 s | about 2 s |
+| "When is the first assignment due?", answered from the screen | | 1.2 to 1.9 s |
+| "Go to the course page, log in with the saved password and open Physics": five pages, each 0.6 s slow | 1.2 s | 13 s |
+
+Counted from the end of the sentence: `talk_pause_ms` of silence, or the key let go. A few runs each on 27 December 2026, with Claude Sonnet 5.6 at low effort, a 3840×1200 monitor and a 16-core laptop; not a benchmark. What makes it quick: your words go to Claude at the first short pause, while nothing runs until the sentence is over; the screenshot is taken before the last word is text; one Claude Code stays ready; and each line it writes runs before the next one exists.
+
+### Settings
+
+All of them are in the window, and in `~/.config/freefall/config.toml`. A change in the window replaces that one line and applies at once.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `talk_always_listen` | `false` | Listen for the name all the time. The microphone stays on. |
+| `talk_name` | `"Freefall"` | What you call it. |
+| `talk_name_variants` | `[]` | How speech to text writes the name when it mishears you. *Practise the name* in the window fills this in. |
+| `talk_followup_s` | `8.0` | Seconds after an answer in which you can go on without the name. `0` turns it off. |
+| `talk_pause_ms` | `700` | Silence that ends a sentence. Shorter is quicker, longer leaves time to think. |
+| `talk_in_calls` | `false` | Listen for the name also while another program records, such as a video call. |
+| `talk_hotkey` | `"SUPER + SPACE"` | The key to hold, written as in Hyprland; `""` for none. It is bound while freefall runs; your `hyprland.lua` is not touched. A combination you already use is refused. |
+| `talk_microphone` | `""` | The input device, as `pactl list sources short` calls it. Empty: the system's default, but no Bluetooth headset if there is another one, because music in a headset sounds like a phone call for as long as its microphone is on. |
+| `stt` | `parakeet:v3` | On-device model: `parakeet:v3` (25 European languages), `canary:180m-flash`, `whisper:small` or `whisper:turbo`. The window downloads one you pick. A cloud service named here is not used for `talk`. |
+| `stt_language` | `""` | `"de"` for German messages and questions, `"en"` for English. Empty: your desktop's language. |
+| `talk_ask_signin`, `_send`, `_delete`, `_close`, `_terminal`, `_system`, `_other` | `"unless_said"` | [When it asks](#when-it-asks). |
+| `talk_ask_pay` | `"always"` | The same for paying and ordering. |
+| `talk_takeover` | `"pause"` | When you use the mouse or keyboard: `"pause"` waits and goes on, `"stop"` ends the request. |
+| `talk_quick` | `true` | Plain commands without Claude. |
+| `talk_max_seconds` | `300` | A request ends after this time. Waiting for your answer does not count. `0`: no limit. |
+| `talk_model` | `"claude-sonnet-5-6"` | The model Claude Code uses. |
+| `talk_effort` | `"low"` | Its reasoning effort. More is slower and uses more of your plan. |
+| `talk_memory_minutes` | `15` | How long "it" and "there" mean what came before. |
+| `talk_instructions` | `""` | What Claude should know about you: your usual pages and apps, how you like things. |
+| `display` | `0` | The monitor it looks at. `0`: the one under the pointer, and wherever a window it opened shows up. |
+| `max_edge` | `1280` | How many pixels wide the screenshot of a monitor 1920 wide is. A wider monitor gets a wider one (3840×1200: about 2040), so that small print stays readable. |
+| `exclude_bundle_ids` | `[]` | Window classes to black out in screenshots, on top of the password managers. |
+| `talk_notes` | `true` | The small notes at the top right. |
+| `talk_messages` | `"all"` | Answers as notifications: `"all"`, `"problems"` or `"none"`. |
+
+### What it does with your data
+
+- **Speech** becomes text on this computer. The sound is never written to disk or sent.
+- **While it listens for its name** the microphone stays on, and your desktop shows it as in use. The beginning of whatever is said nearby, 1.6 seconds at most, becomes text on this computer. If it does not start with the name, it is dropped there and then.
+- **What follows the name** goes to Anthropic as text, through your Claude Code. So does what is said within 8 seconds after an answer and 4 seconds after your own words. Claude is told to ignore what is not meant for it, but it has been sent. `talk_followup_s = 0` turns that off.
+- **Screenshots** of the monitor it works on go to Anthropic too, a few per request, and count towards your plan. To save time, one may be taken at a pause while somebody speaks nearby. It stays in memory and is dropped if the words were not for freefall.
+- **Password managers and password prompts** are painted black, by the class of their window. A password shown in a browser or a terminal is not recognised, so do not use it with one on screen.
+- **A muted microphone** is switched on when it starts to listen for the name. Mute it later and it stays muted, and so does freefall. With the key alone it is on only while the key is held, also if freefall crashes. While another program records, freefall does not listen for its name, and it never switches on a microphone you muted for a call.
+- **Your keyboard** is read only while the key is held or a request runs. Which key you press is not looked at, apart from Esc and Return.
+- **The last requests** in the window, with every step, are in memory only and gone after a restart.
+- **The log** (`journalctl --user -u freefall-talk`) has counts, times and problems, never your words.
+- **Claude Code** runs without any tools: no shell, no files, none of your hooks, plugins, memory or MCP servers, and no session is saved. All it can do is write lines such as `click 120 300 | Log in`, and freefall runs those.
+
+### Limits
+
+- On Linux there is no list of the buttons on screen, so Claude names what it clicks, and the safety gate judges by that name. A page that tricks Claude into a wrong name could get around a question. Keep an eye on it, and press Esc if it goes wrong.
+- "Freefall" is understood well. Other names may be written in odd ways: practise yours in the window.
+- The microphone of a closed laptop sits next to the fan. freefall tells your voice from that noise and from typing, at any level, but a voice no louder than the fan is misheard about one time in three. Loud music or a film in the room can hide the name too. Open the lid, or pick another input device.
+- Every look at the screen is one question to Claude, about a second. Products with a model that watches live video react faster within a page.
+- Hyprland only. Sway and KDE do not offer everything it needs. Emoji cannot be typed.
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
@@ -452,7 +582,7 @@ Measured from the end of speech to feedback, the first action and the first answ
 |---|---|---|---|
 | Open source | Yes, MIT | No | No (an old MIT snapshot exists) |
 | Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI only | Chosen by the vendor |
-| Platforms | macOS, Windows and Linux (Windows and Linux in preview) | macOS | macOS and Windows |
+| Platforms | macOS, Windows and Linux (Windows and Linux in preview, [voice on Hyprland](#talk-on-linux-with-hyprland)) | macOS | macOS and Windows |
 | Price | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
 
 Details for other products as of December 2026.
@@ -516,6 +646,8 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 
 A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
 
+`freefall talk` on Linux works differently and has [its own list](#what-it-does-with-your-data).
+
 ## Safety
 
 Freefall acts for you and stays out of your way, and you can always stop it:
@@ -566,6 +698,31 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - MCP server: more tools and remote brains.
 - More providers and decision backends.
 - More models in the benchmarks. [BENCHMARKS.md](BENCHMARKS.md) has task success and median task time for three planners and the offline speed tests, with the raw runs; the Anthropic, Gemini, ChatGPT and Ollama routes are not measured yet.
+
+## Changelog
+
+**27 Dec 2026: 0.5.0** (`freefall talk` on Linux, [how](#talk-on-linux-with-hyprland))
+
+- New: it listens for its name all the time if you want, "Freefall, open the calendar". Words become text on this computer, and nothing is stored. A fan, typing and a microphone turned down low do not get in the way.
+- New: `freefall app`, a window with every setting (microphone, name, key, speech model, when it asks, Claude's model, monitor), the last requests, and a field to write one.
+- New: requests with several parts run to the end. It waits for each page, and follows a window to another workspace or monitor.
+- New: go on without the name after an answer, add something while it works, and say "stop".
+- New: plain commands such as "scroll down" or "open Firefox" run at once, without Claude.
+- Changed: a step you asked for is no longer asked about ("... and log in"). Paying still is. Each kind of step has its own setting.
+- Changed: much quicker. Claude gets the words at the first short pause and stays ready between requests, and each line it writes runs at once.
+- Changed: when you use the mouse or keyboard it waits and goes on, instead of giving up. Esc stops it.
+- Changed: a Bluetooth headset's microphone is used only if you pick it or there is no other.
+- Fixed: it stopped for good when Hyprland was too busy to answer, for one while monitors were rearranged.
+
+**27 Dec 2026: 0.4.0**
+
+- New: `freefall talk` for Linux with Hyprland. Hold Super+Space, speak, and your own Claude Code does it with the real mouse and keyboard ([how](#talk-on-linux-with-hyprland)).
+- New: live mouse and keyboard on Linux through Wayland's virtual input protocols, in the user's own layout, with every character it has no key for.
+- New: screenshots on Hyprland with password managers blacked out.
+- New: the user's own mouse and keyboard stop the agent on Linux too.
+- New settings: `talk_hotkey`, `talk_model`, `talk_effort`.
+
+Older versions: [release notes](docs/release-notes).
 
 ## Contributing
 
