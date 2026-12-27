@@ -15,6 +15,7 @@ the model files are downloaded, each checked against its SHA-256.
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import hashlib
 import importlib.metadata
 import os
@@ -30,7 +31,7 @@ from typing import Callable, Iterable
 import httpx
 
 RATE = 16_000
-THREADS = 4  # more is slower for Parakeet on the machines measured
+THREADS = 3  # a fourth is not faster for Parakeet, and costs a fifth more processor time
 CHUNK = 1 << 20
 
 
@@ -360,21 +361,54 @@ def language(supported: tuple[str, ...]) -> str:
     return supported[0]
 
 
+def _options(ort, threads: int):
+    """ONNX Runtime for a program that waits most of the time.
+
+    By default its threads keep running for 0.4 s after they are done, in case
+    more work comes, and NumPy's do the same. For Parakeet that was 95% of all
+    the processor time: 4.4 s for a sentence that takes 0.2 s. Its own store of
+    memory only ever grows, by 600 MB with one long recording."""
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = threads
+    opts.log_severity_level = 3
+    opts.enable_cpu_mem_arena = False
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return opts
+
+
+def _give_back() -> None:
+    """The memory that loading a model took on top of the model, 400 MB of it.
+    glibc keeps it otherwise; other systems have no such call."""
+    if sys.platform.startswith("linux"):
+        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if trim is not None:
+            trim(0)
+
+
 class Model:
     def __init__(self, spec: str):
         import numpy as np
         import onnx_asr
         import onnxruntime as ort
 
-        m = MODELS[spec]
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = min(THREADS, os.cpu_count() or 1)
-        opts.log_severity_level = 3
+        m, folder, cpu = MODELS[spec], model_dir(spec), ["CPUExecutionProvider"]
+        one, more = _options(ort, 1), _options(ort, min(THREADS, os.cpu_count() or 1))
         self.np, self.spec = np, spec
         self.options = {"language": language(m.languages)} if m.languages else {}
         self.asr = onnx_asr.load_model(
-            m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
+            m.kind,
+            str(folder),
+            quantization=m.variant,
+            sess_options=one,
+            providers=cpu,
+            asr_config={"sess_options": more, "providers": cpu},
+            preprocessor_config={"use_numpy_preprocessors": False},  # the same numbers, without NumPy's threads
         )
+        if m.kind == "nemo-conformer-tdt":
+            # A step of this decoder takes half a millisecond. Sharing it out takes longer than doing it.
+            decoder = str(folder / f"decoder_joint-model.{m.variant}.onnx")
+            self.asr.asr._decoder_joint = ort.InferenceSession(decoder, one, providers=cpu)
+        _give_back()
 
     def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
         np = self.np
