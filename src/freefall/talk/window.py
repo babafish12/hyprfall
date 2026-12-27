@@ -171,7 +171,7 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title=T("app"), default_width=980, default_height=720)
         self.state, self.choices = {}, None
         self.fields = {}  # setting -> (a function that shows a value)
-        self.built_for = None
+        self.built_for, self.closed = None, False
         self._quiet = False  # showing values, not changing them
         self._later = {}
         self.toasts = Adw.ToastOverlay()
@@ -205,7 +205,9 @@ class Window(Adw.ApplicationWindow):
     # --- the parts of the window
 
     def show_closed(self):
-        self.built_for = None
+        if self.closed:
+            return  # every second again: a click on the button has to survive that
+        self.closed, self.built_for = True, None
         page = Adw.StatusPage(title=T("not_running"), icon_name="audio-input-microphone-symbolic")
         button = Gtk.Button(label=T("start"), halign=Gtk.Align.CENTER)
         button.add_css_class("pill")
@@ -218,7 +220,7 @@ class Window(Adw.ApplicationWindow):
 
     def build(self):
         shown = self.stack.get_visible_child_name() if self.built_for else "status"
-        self.fields, self.built_for = {}, T.language
+        self.fields, self.built_for, self.closed = {}, T.language, False
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.list.add_css_class("navigation-sidebar")
@@ -325,7 +327,7 @@ class Window(Adw.ApplicationWindow):
         self.said.set_label(text)
         self.said.set_visible(bool(text))
         state, label = s["microphone"]
-        self.microphone.set_label(T("mic_silent" if shown == "deaf" and state == "on" else f"mic_{state}", label=label))
+        self.microphone.set_label(T("mic_silent" if s.get("silent") and state == "on" else f"mic_{state}", label=label))
         self.microphone.set_visible(state != "off" or bool(s["key"]))
         self.meter.set_visible(state == "on")
         self.voice_row.set_visible(state == "on")

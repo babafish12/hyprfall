@@ -34,7 +34,15 @@ PanelWindow {
 
     // The colours they have picked, else those of the theme. With only one of
     // the two, the other has to be readable with it.
-    readonly property color _paper: content?.style?.background || Theme.withAlpha(Theme.standaloneSurface, 1)
+    readonly property color _paper: {
+        const light = c => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b, own = Theme.withAlpha(Theme.standaloneSurface, 1);
+        if (content?.style?.background)
+            return content.style.background;
+        const ink = content?.style?.text ? Qt.color(content.style.text) : null;
+        if (!ink || Math.abs(light(ink) - light(own)) > 0.4)
+            return own;
+        return light(ink) > 0.5 ? "#17171c" : "#f7f7fa";
+    }
     readonly property color _ink: {
         if (content?.style?.text)
             return content.style.text;

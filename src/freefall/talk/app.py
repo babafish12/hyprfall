@@ -64,10 +64,15 @@ MAX_APPS = 150
 MAX_PICTURES = 45  # then a conversation starts anew, with a short memory of the last one
 STALE_S = 7200.0  # an idle Claude Code that old is replaced: it may be a version behind
 ALIVE_EVERY_S = 1.0  # how often it is checked that the microphone still delivers
+BOX_GOES_S = 0.5  # how long the box for writing may take to give the keyboard back
 STOPPED = "the user said stop"
 OVER = "the request is over"
 _YES = re.compile(
     r"(?:ja+|jo|jap|klar|sicher|okay|ok|genau|gerne|yes|yeah|yep|sure)(?: .{0,30})?\Z|mach(?: das| es)?\Z|do it\Z"
+)
+# "Ja, aber erst morgen" and "sicher nicht" are no yes.
+_YET = re.compile(
+    r"\b(?:nicht|nichts|kein\w*|nein|nee|nie|niemals|warte?|moment|stopp?|aber|erst|später|not|no|dont|never|wait|hold|but|later)\b"
 )
 # Said about the text and the drawings on the screen, while there are some.
 _AWAY = re.compile(
@@ -146,14 +151,17 @@ class Job:
     """A request, from its first words on. Its Run comes once everything
     around it is set up; until then the words can still change."""
 
-    def __init__(self, said: str, *, unsure: bool = False, draft: bool = False):
+    def __init__(
+        self, said: str, *, unsure: bool = False, draft: bool = False, writing: Callable[[], bool] = lambda: False
+    ):
+        self._writing = writing  # whether they are in the box right now, which has the keyboard
         self.said, self.unsure = said, unsure
         self._parts = [(said, unsure)]  # what was said when, and whether without the name
         self.kill = KillSwitch()
         self.run: Run | None = None
         self.late: list[tuple[str, bool]] = []  # said in the moment it ended
         self.task: asyncio.Task | None = None
-        self.held = draft
+        self.held = draft or writing()
         self.certain = asyncio.Event()  # these are the words, and nobody is speaking
         self.certain_at = 0.0
         if not draft:
@@ -210,6 +218,9 @@ class Job:
             self.run.desktop.hold()
 
     def go_on(self) -> None:
+        if self._writing():
+            self.hold()  # freefall's keys would go into their box
+            return
         self.held = False
         if self.run is not None:
             self.run.desktop.go_on()
@@ -267,6 +278,7 @@ class Talk:
         self._recorder: mic.Recorder | None = None  # for one recording, while the microphone is not on anyway
         self._download: list | None = None  # [speech model, how much of it is there]
         self._ending = False
+        self._saving = asyncio.Lock()
         self._muted_file = self._folder / "muted"  # still muted after the next login
         self.muted = self._muted_file.exists()
         self._heard_state = ("", False)  # the ear's troubles and whether it is open, as last told
@@ -293,7 +305,15 @@ class Talk:
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         """For the ear: whatever model is set right now."""
-        return await self._speech.transcribe(pcm, rate)
+        try:
+            text = await self._speech.transcribe(pcm, rate)
+        except Exception as exc:  # whatever the model runs into, they have to see that it did not hear them
+            traceback.print_exc()
+            self._problem("speech", self.words("failed", why=exc))
+            raise local_speech.LocalSpeechError(str(exc)) from exc
+        if self._speech_ready and "speech" in self.problems:
+            self._problem("speech")
+        return text
 
     # --- setting up
 
@@ -410,11 +430,15 @@ class Talk:
     async def once(self, said: str) -> Result:
         """One typed request, without key and microphone."""
         self._set_up()
-        if (found := quick(said)) is not None and self.cfg.talk_quick:
-            return await self._quickly(said, found)
-        job = Job(said)
         try:
-            return await self._do(job)
+            if (found := self._quick(said)) is not None:
+                result = await self._quickly(said, found)
+                if self._job is None:
+                    return result
+                await self._job.task  # Claude tries it
+                last = self.history[0]
+                return Result(said, last["text"], last["ok"])
+            return await self._do(Job(said))
         finally:
             if self._conversation is not None:
                 await self._conversation.close()
@@ -480,13 +504,15 @@ class Talk:
         must not go on looking as if somebody could be heard."""
         while True:
             now = (self._trouble(), self.ear.is_open)
+            if now[0] and self._hearing == "listening" and not self._key_down:
+                self._unheard()
             if now != self._heard_state:
                 self._heard_state = now
                 self.control.changed()
             await asyncio.sleep(ALIVE_EVERY_S)
 
     def _trouble(self) -> str:
-        return self.ear.deaf if self._streaming and self._recorder is None else ""
+        return self.ear.deaf if self._streaming or self._recorder is not None else ""
 
     def _open_for(self, seconds: float) -> None:
         """What they say next needs no name, and the bar shows for how long."""
@@ -540,15 +566,15 @@ class Talk:
         if on == self.muted:
             return
         self.muted = on
-        if on:
-            self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self._muted_file.touch()
-            if self._hearing and not self._key_down:
-                self._unheard()
-        else:
-            self._muted_file.unlink(missing_ok=True)
+        if on and self._hearing and not self._key_down:
+            self._unheard()
         self._listen_as_set()
         self.control.changed()
+        if on:  # last: it is off also if this cannot be written
+            self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._muted_file.touch()
+        else:
+            self._muted_file.unlink(missing_ok=True)
 
     def _from_stream(self, pcm: bytes) -> None:
         if self._recorder is None:  # else the ear would get everything twice
@@ -558,6 +584,8 @@ class Talk:
         if (state, detail) != self._mic:
             went_off = self._mic[0] == "on" and state != "on"
             self._mic = (state, detail)
+            if state == "on":
+                self.ear.expect()
             log(f"microphone: {state}{f' ({detail})' if detail else ''}")
             if went_off and self._recorder is None:
                 self._unheard()
@@ -578,6 +606,7 @@ class Talk:
         recorder = self._recorder = mic.Recorder(self.cfg.talk_microphone, self.ear.feed)
         try:
             await recorder.start()
+            self.ear.expect()
             yield
         finally:
             try:
@@ -616,8 +645,12 @@ class Talk:
             return
         if self._job is not None and self._job.draft:
             self._job.rephrase(words)
+            self._retitle(self._job)
         elif self._job is None and self._quick(words) is None:
-            self._begin(Job(words, unsure=not named, draft=True), self._pressed if self._key_down else None)
+            self._begin(
+                Job(words, unsure=not named, draft=True, writing=self._writes),
+                self._pressed if self._key_down else None,
+            )
 
     def _said(self, words: str, named: bool) -> None:
         self._hears("")
@@ -625,6 +658,8 @@ class Talk:
             if not self._learning.done():
                 self._learning.set_result(self.ear.last_text)
         elif words:
+            if named:
+                self._later(self._box_away())
             self._take(words, unsure=not named)
             if self._streaming and self._job is not None:  # "... and then log in", after a moment's thought
                 self._open_for(min(MORE_S, self.cfg.talk_followup_s))
@@ -676,7 +711,8 @@ class Talk:
         """From the key going down until the words are on their way."""
         if hypr.locked():
             return
-        self._key_down, self._pressed, running = True, None, self._job
+        self._end_demo()
+        self._key_down, self._pressed, running, heard = True, None, self._job, False
         if running is not None:
             running.hold()
         try:
@@ -703,9 +739,10 @@ class Talk:
                 self._note(text, ui.GREY, 3)
                 return
             self._hears("thinking", self.words("thinking"), ui.BLUE)
-            words = await self.ear.recorded()
+            words, heard = await self.ear.recorded(), True
             self._clear()
             if words:
+                await self._box_away()
                 self._take(words, view=None if self._job else without_popup(self._pressed, await self._view()))
             else:
                 self._note(self.words("nothing"), ui.RED, 5)
@@ -714,6 +751,8 @@ class Talk:
         except (HotkeyError, local_speech.LocalSpeechError, OSError) as exc:
             await self._show(Result("", self.words("failed", why=exc), False))
         finally:
+            if not heard:
+                self.ear.forget()
             self._key_down, self._pressed = False, None
             self._hears("")
             if self._job is not None and self._job.held:
@@ -734,26 +773,20 @@ class Talk:
     async def _look(self, clear: bool = True) -> View:
         """`clear`: without freefall's own note on it. Its text and drawings
         never are."""
-        if not clear:
-            await self.overlay.hide()
-            try:
-                return await asyncio.to_thread(look_at, self._capture, self.cfg)
-            finally:
-                if not self._looking:
-                    self.overlay.unhide()
         self._looking += 1
         try:
-            if not self.control.in_bar:
+            if clear and not self.control.in_bar:
                 self.screen.clear()
                 await asyncio.sleep(0.03)
             await self.overlay.hide()
             return await asyncio.to_thread(look_at, self._capture, self.cfg)
         finally:
             self._looking -= 1
-            self.overlay.unhide()
+            if not self._looking:
+                self.overlay.unhide()
             if (note := self._held_note) is not None:
                 self._note(*note)
-            elif self._hearing == "listening":
+            elif clear and self._hearing == "listening":
                 self._state_note(self.words("listening"), ui.GREEN, MAX_SPEECH_S)
 
     # --- what they want
@@ -762,6 +795,17 @@ class Talk:
         """Open the box for writing instead of speaking."""
         if self.overlay.connected and not hypr.locked():
             self.overlay.input(True)
+
+    def _writes(self) -> bool:
+        return self.overlay.typing
+
+    async def _box_away(self) -> None:
+        """They have spoken instead: the keyboard goes back to their app."""
+        if self.overlay.typing:
+            self.overlay.input(False)
+            end = time.monotonic() + BOX_GOES_S
+            while self.overlay.typing and time.monotonic() < end:
+                await asyncio.sleep(0.01)
 
     def _typing(self, on: bool) -> None:
         """Their keys belong to the box for as long as they write there."""
@@ -793,7 +837,11 @@ class Talk:
         """These are the words."""
         job, text = self._job, plain(words).replace("'", "")
         if self._question is not None and (_YES.match(text) or _NO.match(text)):
-            self.answer(bool(_YES.match(text)))
+            yes = _YES.match(text) is not None
+            self.answer(yes and not _YET.search(text))
+            if yes and _YET.search(text) and job is not None:
+                job.add(words, unsure)  # what they want instead
+                self._retitle(job)
         elif is_stop(words):
             self._later(self._stop_said())
         elif self.overlay.showing and _AWAY.fullmatch(text) and (job is None or job.draft):
@@ -802,16 +850,23 @@ class Talk:
             self._later(self._forget())
         elif job is not None and job.draft:
             job.settle(words)
+            self._retitle(job)
         elif job is not None:
             self.answer(False)
             job.add(words, unsure)
+            self._retitle(job)
         elif hypr.locked():
             pass
         elif (found := self._quick(words)) is not None and not (unsure and found.desk in ("close", "lock")):
             # "Mach das Fenster zu" without the name may be about the one in the wall.
             self._later(self._quickly(words, found, unsure))
         else:
-            self._begin(Job(words, unsure=unsure), view)
+            self._begin(Job(words, unsure=unsure, writing=self._writes), view)
+
+    def _retitle(self, job: Job) -> None:
+        """The answer stands under all of their words."""
+        if job.run is not None and not job.run.over:
+            self.overlay.begin(job.said, _screen_name(job.run.desktop))
 
     def _quick(self, words: str) -> Quick | None:
         found = quick(words) if self.cfg.talk_quick else None
@@ -829,7 +884,12 @@ class Talk:
         await self.stop(OVER)
         self.overlay.clear()
 
+    def _end_demo(self) -> None:
+        if self._demo is not None:
+            self._demo.cancel()
+
     def _begin(self, job: Job, view: View | None) -> None:
+        self._end_demo()
         self._job = job
         job.task = asyncio.create_task(self._work(job, view))
         job.task.add_done_callback(_report)
@@ -837,8 +897,7 @@ class Talk:
 
     async def stop(self, reason: str) -> bool:
         """End the running request, or the demo. Whether there was a request."""
-        if self._demo is not None:
-            self._demo.cancel()
+        self._end_demo()
         job = self._job
         if job is None or job.task is None or job.task.done():
             return False
@@ -926,6 +985,8 @@ class Talk:
         """An answer or a mark of this request, as Claude writes it."""
         if not self.cfg.talk_overlay or not self.overlay.connected:
             return  # the answer comes as a message at the end
+        if job.run is not None:
+            self.overlay.move(_screen_name(job.run.desktop))  # it may work on another monitor by now
         if kind == "show":
             self.overlay.say(text)
         else:
@@ -937,6 +998,7 @@ class Talk:
 
     async def _quickly(self, said: str, found: Quick, unsure: bool = False) -> Result:
         """Without Claude."""
+        self._end_demo()
         t0 = time.monotonic()
         if found.program:
             why = await asyncio.to_thread(run_program, found.program)
@@ -945,7 +1007,7 @@ class Talk:
             outcome = await desk.run(found.desk, said=said, unsure=unsure)
             if outcome.problem and self._job is None:  # a misheard name: Claude may know what they meant
                 self._notes.append(f"freefall tried `desk {found.desk}` for this at once: {outcome.problem}")
-                self._begin(Job(said, unsure=unsure), None)
+                self._begin(Job(said, unsure=unsure, writing=self._writes), None)
                 return Result(said, "", False)
             result = Result(said, outcome.problem or "", not outcome.problem)
         else:
@@ -956,6 +1018,7 @@ class Talk:
         log(f"{len(said.split())} words, at once, {_times(waited)}")
         self._remember(result, [found.what], waited)
         self.overlay.clear()  # first: what went wrong is shown there too
+        self.overlay.unhide()
         if not result.ok:
             await self._show(result)
         if self._streaming and self.cfg.talk_followup_s > 0:
@@ -964,6 +1027,7 @@ class Talk:
 
     async def _one_step(self, said: str, found: Quick) -> Result:
         job = Job(said)
+        await self._box_away()
         try:
             with acting():
                 view = await asyncio.to_thread(look_at, self._capture, self.cfg)
@@ -1072,6 +1136,8 @@ class Talk:
     # --- questions
 
     async def confirm(self, cmd: Command, verdict: Verdict, on: str, kill: KillSwitch) -> bool:
+        self._end_demo()
+        self.overlay.unhide()
         secret = "credentials" in verdict.reason or "payment" in verdict.reason
         self._question_text = self.words.question(cmd, on, secret=secret)
         self._question = asyncio.get_running_loop().create_future()
@@ -1108,6 +1174,7 @@ class Talk:
         """The user's answer to the open question, from the window or by voice."""
         if self._question is not None and not self._question.done():
             self._question.set_result(yes)
+            self._later(self._box_away())  # they have decided: nothing waits for the box any more
         if self._job is not None:
             self._job.go_on()
 
@@ -1115,12 +1182,14 @@ class Talk:
 
     def indicator(self) -> str:
         """What the bar shows. Never "ready" when nothing can be heard."""
+        if self._ending:
+            return "off"
         if self._demo_shows:
             return self._demo_shows
         if self._question is not None:
             return "asking"
         if self._hearing:
-            return self._hearing
+            return "deaf" if self._hearing == "listening" and self._trouble() else self._hearing
         if self._job is not None and not (self._job.held and self._job.draft):
             return "working"
         if self.problems:
@@ -1196,6 +1265,7 @@ class Talk:
             "said": self._job.said if self._job is not None else "",
             "question": self._question_text,
             "microphone": list(self._mic),
+            "silent": bool(self._trouble()),
             "problems": list(self.problems.values()),
             "history": list(self.history),
             "download": self._download,
@@ -1262,7 +1332,8 @@ class Talk:
                 raise ValueError(self.words("key_unknown", key=value)) from None
         if key == "stt" and (why := local_speech.problem(value)):
             raise ValueError(why)
-        await asyncio.to_thread(settings.write, self._config_path, key, value)
+        async with self._saving:
+            await asyncio.to_thread(settings.write, self._config_path, key, value)
         setattr(self.cfg, key, value)
         self._apply(key)
         self.control.changed()
@@ -1286,6 +1357,8 @@ class Talk:
             self._go("speech", self._load_speech)
         elif key in ("talk_model", "talk_effort", "talk_instructions", "talk_desk_knowledge"):
             self._renew()
+        elif key == "talk_overlay" and not cfg.talk_overlay:
+            self.overlay.clear()
         elif key in ("talk_text_color", "talk_text_background"):
             self.overlay.style = settings.style(cfg)
         elif key == "exclude_bundle_ids":
@@ -1367,7 +1440,7 @@ def _middle(desktop: Desktop, way: str) -> tuple[int, int, int]:
     return x, y, far if way == "down" else -far
 
 
-def _screen_name(view: View) -> str:
+def _screen_name(view: View | Desktop) -> str:
     try:
         return next((m["name"] for m in hypr.monitors() if m["id"] == view.display.display_id), "")
     except hypr.HyprlandError:

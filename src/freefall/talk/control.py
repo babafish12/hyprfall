@@ -110,7 +110,7 @@ class Control:
         try:
             while line := await reader.readline():
                 message = json.loads(line)
-                if not isinstance(message, dict):
+                if not isinstance(message, dict) or not isinstance(message.get("do"), str):
                     break
                 if message.get("do") in SLOW:  # they can still press "stop" meanwhile
                     task = asyncio.create_task(self._reply(message, writer))
@@ -119,7 +119,7 @@ class Control:
                 else:
                     await self._reply(message, writer)
                 await writer.drain()
-        except (OSError, ValueError, asyncio.LimitOverrunError):
+        except (OSError, ValueError, RecursionError, asyncio.LimitOverrunError):
             pass
         finally:
             self._gone(writer)
@@ -128,7 +128,7 @@ class Control:
     async def _reply(self, message: dict, writer: asyncio.StreamWriter) -> None:
         try:
             answer = await self._do(message, writer)
-        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, OverflowError) as exc:
             answer = {"error": str(exc) or type(exc).__name__}
         self._put(writer, {"answer": message.get("id"), **answer})
 
@@ -175,7 +175,9 @@ class Control:
         if what == "choices":
             return {"choices": await talk.choices()}
         if what == "say":
-            talk.say(str(message["text"])[:2000])
+            if not isinstance(message["text"], str):
+                raise ValueError("text")
+            talk.say(message["text"][:2000])
             return {}
         if what == "stop":
             await talk.stop("stopped")

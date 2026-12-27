@@ -310,7 +310,7 @@ It understands 25 European languages and answers in yours. Its own notes and que
 | Question | It needs a yes or no. |
 | Crossed-out microphone | You muted it. |
 | Crossed-out ear, or a phone | It cannot hear: the microphone is gone or silent, or a call is running. |
-| Warning | The last request failed. Click for the reason. |
+| Warning | Something is missing, such as Claude Code or the speech model. Click for the reason. |
 | Off | freefall is not running. |
 
 A click mutes it, or starts it when it is off; while it works or has a problem, a click shows what is going on. A right click opens the settings. The icon follows freefall without polling, and turns to *off* by itself if freefall crashes. Muting survives a restart.
@@ -395,7 +395,7 @@ All of them are in the window, and in `~/.config/freefall/config.toml`. A change
 | `talk_text_color`, `talk_text_background` | `""` | Colours of that text, as `"#rrggbb"`. Empty: those of the desktop's theme. |
 | `talk_mouse_speed` | `"instant"` | `"instant"` jumps, `"fast"` glides in about 0.12 s, `"natural"` in about 0.35 s; a longer way takes longer. |
 | `talk_notes` | `true` | Small notes at the top right, where the bar or the answers on the screen are missing. |
-| `talk_messages` | `"problems"` | Answers as notifications when they are not on the screen: `"all"`, `"problems"` or `"none"`. |
+| `talk_messages` | `"all"` | Answers as notifications when they are not on the screen: `"all"`, `"problems"` or `"none"`. |
 
 ### What it does with your data
 
@@ -764,7 +764,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - New: a tap on Super+Space opens a field to write in, in the same conversation. "Forget everything" starts over.
 - New: settings for a pause before sending or deleting, for the speed of the pointer and for the colours of the answers, and a demonstration.
 - Changed: harmless first steps run while you are still speaking.
-- Changed: answers are on the screen, so `talk_messages` is now `"problems"` by default.
+- Changed: answers are on the screen. `talk_messages` is only about desktops where they cannot be.
 - Changed: listening for the name takes about a tenth of the processor time while there is sound, and 0.8 instead of 1.1 GB of memory. The name is also recognised more often next to a fan, typing or music.
 - Fixed: "close Firefox" could press a key that does something else in your configuration.
 - Fixed: no screenshot was possible while a scratchpad or a named workspace was open.

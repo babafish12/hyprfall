@@ -338,7 +338,7 @@ class Config:
     talk_text_background: str = ""
     talk_mouse_speed: str = "instant"  # how the pointer gets somewhere: instant | fast | natural
     talk_notes: bool = True  # small notes at the top right, where the bar or the overlay is missing
-    talk_messages: str = "problems"  # what comes as a desktop notification: all | problems | none
+    talk_messages: str = "all"  # what comes as a desktop notification: all | problems | none
     # Whether a step of that kind asks first: never | unless_said | always.
     # unless_said: not when the request itself asks for it ("... and log in").
     talk_ask_signin: str = "unless_said"

@@ -260,6 +260,7 @@ class Desktop:
         self._hide, self._draw, self._desk = hide, draw, desk
         self.early = False  # what does no harm may run while they are still speaking
         self._trace = trace
+        self._reviewing = False
         self.asking = False  # a question to the user is open
         self._lost = ""  # why a step does not run although it may
         self._on = ""
@@ -320,7 +321,7 @@ class Desktop:
 
     @property
     def waits_for_user(self) -> bool:
-        return self.asking or self._held or self._touched
+        return self.asking or self._reviewing or self._held or self._touched
 
     async def _hands_off(self, step: bool = True, early: bool = False) -> str | None:
         """Wait until the user's hands are still and nobody speaks. A key they
@@ -380,6 +381,7 @@ class Desktop:
         await asyncio.sleep(0.15)  # what the last step did is on the screen
         front, before, ok = _front(), await self._grab(), False
         self._moved = False
+        self._reviewing = True
         showing = asyncio.create_task(self._review(self._announce(cmd, self._on), self._review_s))
         try:
             while not (self.killswitch.stopped or self.void or self._moved or self._touched):
@@ -388,6 +390,7 @@ class Desktop:
                     break
                 await asyncio.sleep(0.02)
         finally:
+            self._reviewing = False
             showing.cancel()
             await asyncio.wait([showing])
         there = ok and await self._still_there(cmd, front, before)

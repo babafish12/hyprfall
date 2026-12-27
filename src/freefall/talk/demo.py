@@ -56,7 +56,8 @@ async def demo(overlay, shows: Callable[[str], None], words: Callable[[str], str
 async def _closed_within(overlay, seconds: float) -> bool:
     """Leave it up that long. Whether they have closed it before."""
     try:
-        await asyncio.wait_for(overlay.until(False), seconds)
+        async with asyncio.timeout(seconds):
+            await overlay.until(False)
     except TimeoutError:
         return False
     return True

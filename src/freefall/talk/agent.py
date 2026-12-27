@@ -109,6 +109,9 @@ class Conversation:
             )
         except OSError as exc:
             raise AgentError(f"Claude Code could not be started: {exc}") from None
+        if self.closed:  # meanwhile
+            await self.close()
+            return
         self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._read_errors())]
 
     async def _read(self) -> None:

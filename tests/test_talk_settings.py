@@ -206,7 +206,7 @@ def test_a_config_from_an_older_version_keeps_working(tmp_path, monkeypatch, cap
     assert (cfg.talk_name, cfg.talk_ask_send, cfg.talk_messages, cfg.talk_notes) == (
         "Jarvis",
         "never",
-        "problems",
+        "all",
         True,
     )
     # Who has asked for every answer as a notification, or for no notes, still gets that.

@@ -981,3 +981,66 @@ def test_what_went_wrong_at_once_stays_on_the_screen(service):
         assert shown and shown[-1] != "clear"
 
     asyncio.run(go())
+
+
+@pytest.mark.parametrize(
+    "said, does", [("ja", True), ("ja bitte", True), ("sicher nicht", False), ("ja aber erst morgen", False)]
+)
+def test_a_yes_with_a_but_is_no_yes(service, said, does):
+    s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'], ['done "ok"'])
+
+    async def go():
+        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await until(lambda: s.talk._question is not None)
+        await s.hear(said, 900)
+        await s.over()
+
+    asyncio.run(go())
+    assert bool(s.clicks) is does
+
+
+def test_nothing_is_done_while_they_write_in_the_box(service):
+    s = service(["click 10 10 | A", 'done "ok"'])
+
+    async def go():
+        w = Watcher(s.talk)
+        s.talk.overlay.received({"do": "typing", "on": True})
+        s.talk.say("klick auf A")
+        await until(lambda: s.sent)
+        s.talk.answer(True)  # nor does anything else let it go on
+        s.talk._nothing()
+        await asyncio.sleep(0.2)
+        assert not s.clicks and w.talk._job.held
+        s.talk.overlay.received({"do": "typing", "on": False})
+        await s.over()
+        assert s.clicks
+
+    asyncio.run(go())
+
+
+def test_the_ear_forgets_a_recording_that_never_began(service):
+    s = service()
+
+    class Broken:
+        combo = "SUPER + SPACE"
+
+        async def released(self, _):
+            raise app.HotkeyError("gone", "lost")
+
+    async def go():
+        await s.talk._press(Broken())
+        assert not s.talk.ear._recording and s.talk.ear._now is None
+
+    asyncio.run(go())
+
+
+def test_muted_means_that_the_microphone_is_off_whatever_the_disk_says(service, monkeypatch):
+    s = service()
+
+    async def go():
+        s.talk._muted_file = s.talk._folder / "not" / "there"
+        with pytest.raises(OSError):
+            s.talk.mute(True)
+        assert s.talk._stream is None and s.talk.indicator() == "muted"
+
+    asyncio.run(go())

@@ -180,6 +180,10 @@ class Ear:
             return "no sound"
         return "silent" if now - self._sound_at > DEAF_S else ""
 
+    def expect(self) -> None:
+        """The microphone has just been switched on: give it a moment."""
+        self.fed_at = self._sound_at = time.monotonic()
+
     def record(self) -> None:
         """The key is down: everything from now on belongs to that recording."""
         self.forget()
@@ -329,6 +333,12 @@ class Ear:
 
     async def _finish(self, now: _Speech, pcm: bytes) -> None:
         """They are silent."""
+        try:
+            await self._decide(now, pcm)
+        except Exception:  # speech to text failed, and whoever does it has said so
+            self._on_nothing()
+
+    async def _decide(self, now: _Speech, pcm: bytes) -> None:
         if now.writing is not None:
             await asyncio.wait([now.writing])
         while now.state == "open" and now.text is None and now.loud >= MIN_PART_MS:

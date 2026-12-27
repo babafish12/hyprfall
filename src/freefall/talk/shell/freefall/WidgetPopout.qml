@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Wayland
 import qs.Common
 import qs.DCommon.Widgets
 
@@ -11,6 +12,24 @@ Column {
     readonly property var words: bar.words
     readonly property bool asks: bar.mood === "asking"
     readonly property bool busy: bar.mood === "thinking" || bar.mood === "working"
+
+    // The popout that holds this, from the shell. While freefall works, it may
+    // not take the keyboard or the next click: both can be freefall's.
+    property var parentPopout: null
+    readonly property bool _aside: busy || asks
+
+    Binding {
+        target: root.parentPopout
+        when: root.parentPopout !== null && root._aside
+        property: "customKeyboardFocus"
+        value: WlrKeyboardFocus.None
+    }
+    Binding {
+        target: root.parentPopout
+        when: root.parentPopout !== null && root._aside
+        property: "backgroundInteractive"
+        value: false
+    }
 
     spacing: Theme.spacingM
 

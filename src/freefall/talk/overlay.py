@@ -81,6 +81,13 @@ class Overlay:
             self._title = title
             self._draw()
 
+    def move(self, screen: str) -> None:
+        """What comes next belongs on that monitor. The marks on the other one
+        would point at something else here."""
+        self._next = (self._next[0], screen)
+        if self._running and self.used and screen != self._screen:
+            self._screen, self._marks = screen, []
+
     def say(self, paragraph: str) -> None:
         """One more paragraph of the answer, in markdown."""
         if paragraph.strip() and self._make_room():
