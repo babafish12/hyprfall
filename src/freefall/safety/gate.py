@@ -89,6 +89,7 @@ from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, SORTED_ORDER, LocalDecider, normalize, readings, risky, strip_marks
 from ..platforms import resolve_platform
 from ..types import Frame
+from .shell_text import deletes_everything, runs_downloaded_file
 from . import permission_prompts as perm
 from .system_items import (
     EFFECTS,
@@ -151,10 +152,11 @@ _STDIN_INTERP = (
     rf"(?:\s++(?:-(?:c|command|f|file)\s++)?{_STDIN}|{_END})"
 )
 # Programs that run the command after them: `| env -i sh`, `| xargs -0 sh -c`,
-# `| arch -arm64 sh`, `| flock /tmp/l sh`.
+# `| arch -arm64 sh`, `| flock /tmp/l sh`, `| parallel sh`, `| taskset 1
+# sh`, `| unshare -r sh`.
 _WRAP = (
     r"(?:env|command|exec|nohup|xargs|busybox|nice|setsid|time|stdbuf|timeout|sudo|doas|"
-    r"caffeinate|unbuffer|arch|ionice|chrt|flock)"
+    r"caffeinate|unbuffer|arch|ionice|chrt|flock|parallel|taskset|unshare)"
 )
 _PIPE = r"(?<!\|)(?<!\|\s)\|(?!\|)&?"
 # The path before a wrapper or shell: anything up to its last /, except
@@ -212,9 +214,13 @@ _REMOTE_SCRIPT = (
     rf"|{_FETCH}\s++[^|\s](?:(?!{_FETCH})[^\r\n])*?(?:{_PIPE}|>\()\s*+{_INTERP_TARGET}"
     rf"|{_INTERP_RUNS}"
 )
+# A fetch's output run as the command itself: $(curl x) where a command starts.
+_RUNS_FETCH_OUTPUT = (
+    r"""(?:^|[;&|({]|\b(?:then|do|else|exec|command)\s)\s*+["']?\$\(\s*+(?:[^\s;&|()<>`]*/)?(?:curl|wget)\b"""
+)
 DENY_TEXT = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
-    rf"{_REMOTE_SCRIPT}|\bdiskutil\s+erase|csrutil\s+disable)",
+    rf"{_REMOTE_SCRIPT}|{_RUNS_FETCH_OUTPUT}|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I | re.M,
 )
 # Match command positions (including shell wrappers and pipelines) instead
@@ -1439,6 +1445,11 @@ def normalize_for_deny(text: str) -> str:
     return READINGS_SEP.join(dict.fromkeys(done))
 
 
+def dangerous_text(plain: str) -> bool:
+    """The deny check on normalize_for_deny's output, for every platform."""
+    return bool(DENY_TEXT.search(plain)) or deletes_everything(plain) or runs_downloaded_file(plain)
+
+
 def normalize_for_deny_v1(text: str) -> str:
     """normalize_for_deny as main had it before #340, with only main's
     $'...' reading: a test checks the gate never denies less than this."""
@@ -2578,8 +2589,8 @@ class SafetyGate:
         # backslashes, which are path separators on Windows.
         joined = join_continuations(text)
         if (
-            DENY_TEXT.search(normalize_for_deny(text))
-            or (joined != text and DENY_TEXT.search(normalize_for_deny(joined)))
+            dangerous_text(normalize_for_deny(text))
+            or (joined != text and dangerous_text(normalize_for_deny(joined)))
             or (self.platform == "windows" and windows_deny(text))
         ):
             return Verdict("deny", "dangerous shell text")

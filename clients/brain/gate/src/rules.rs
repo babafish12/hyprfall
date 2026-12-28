@@ -13,9 +13,9 @@ use std::collections::BTreeSet;
 
 use crate::agent::{join_continuations, starts_freefall_agent};
 use crate::deny::{
-    DEFENDER_REASON, ESCAPED_REASON, ansi_c_spells_command, deny_text, normalize_for_deny, windows_asks,
-    windows_deny_text,
+    DEFENDER_REASON, ESCAPED_REASON, ansi_c_spells_command, normalize_for_deny, windows_asks, windows_deny_text,
 };
+use crate::shell_text::dangerous_text;
 
 /// The client's OS (session.create `platform`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,12 +330,12 @@ impl Rules {
     pub fn text_rules(&self, text: &str) -> Option<Verdict> {
         // An engine error while joining denies, as every deny check does.
         let joined_denied = match join_continuations(text) {
-            Some(joined) => joined != text && deny_text(&normalize_for_deny(&joined)),
+            Some(joined) => joined != text && dangerous_text(&normalize_for_deny(&joined)),
             None => true,
         };
         // The Windows check reads the raw text: normalize_for_deny drops
         // backslashes, which are path separators on Windows.
-        if deny_text(&normalize_for_deny(text))
+        if dangerous_text(&normalize_for_deny(text))
             || joined_denied
             || (self.platform == Platform::Windows && windows_deny_text(text))
         {

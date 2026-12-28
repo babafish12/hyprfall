@@ -14,9 +14,11 @@ pub mod keys;
 #[rustfmt::skip]
 pub mod pypatterns;
 pub mod rules;
+pub mod shell_text;
 
 /// Python's character tables and the pattern translator (shared crate).
 pub use freefall_pycompat::{pattern, pyclass};
 
 pub use deny::{deny_text, normalize_for_deny, windows_deny_text};
 pub use rules::{Action, Command, Platform, Rules, Verdict};
+pub use shell_text::{dangerous_text, deletes_everything, runs_downloaded_file};

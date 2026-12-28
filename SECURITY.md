@@ -12,11 +12,14 @@ Please report privately: on GitHub, open the **Security** tab of this repository
 - **What asks first:** paying and ordering always, by default. Other risky steps (signing in, sending, deleting, closing, commands in a terminal, shutting down) ask unless your own words asked for them. Each kind has a setting, and "never ask" is one of the choices.
 - **The gate judges a click by the name Claude gives it.** Hyprland offers no list of the buttons on the screen. A page made to trick the model can get a wrong name past the gate. This is a real limit, not a theoretical one: watch what it does on pages you do not trust.
 - **Claude Code has no tools here.** No shell, no files, no MCP servers, no hooks. It can only write command lines, and Hyprfall runs those through the gate. But it can type, also into a terminal that is open.
-- **Freefall's newer safety rules are not in here.** Hyprfall is built on Freefall 0.3.2, and Freefall has become stricter since. What Freefall refuses today and Hyprfall does not:
-  - some spellings of deleting everything, such as `rm -r -f ~`, `rm --recursive --force ~`, `find ~ -delete`, or `rm` hidden in nested command substitutions. The common spellings, such as `rm -rf ~`, are refused.
-  - downloading a script to a file and running it in the same line, or piping it to a shell through `parallel` and a few other programs. `curl … | sh` is refused.
+- **Always refused in typed text,** whatever you asked for and however the settings stand:
+  - deleting the whole disk, a home folder, a system folder such as `/etc` or `/usr`, or everything in one: `rm -r -f ~`, `rm --recursive /`, `rm ~/*`, `find ~ -delete`, `find / -exec rm {} +`, `cd ~ && rm -r *`, also behind `env` or `sh -c`.
+  - running what was just downloaded: `curl … | sh`, `bash <(curl …)`, `sh -c "$(curl …)"`, `curl -o a.sh …; bash a.sh`.
+  - every `sudo` and every `rm -rf`, also of a folder with a name, `mkfs` and `dd if=`.
 
-  Such a line can still bring up a question, as other commands in a terminal do, but not if you asked for it or have set terminal commands to "never ask". There is no plan or date for taking these rules over. If you need them, use Freefall itself.
+  `rm -r build`, `rm -r ~/Downloads/old`, `find . -name "*.pyc" -delete` and a download that is only saved are not refused. Whether they ask is up to your settings.
+- **That is a check of the text, not a sandbox.** It reads what is typed and does not know what a shell makes of it. It misses, for example, a path in a variable (`x=~; rm -r $x`), `rm -r *` in a terminal that already stands in your home folder, a download that is run on a later line, a script in a file, and other programs that delete. Do not leave it alone with a terminal and files you cannot lose, and keep a backup.
+- **Freefall itself refuses more.** Hyprfall is built on Freefall 0.3.2 and has taken over only its later rule for downloads. Freefall also refuses every `rm -r`, turning the computer off by a command, `chmod -R` and `chown -R` of the whole disk or a home folder, `dd` onto a device, running decoded text, sending an SSH key over the network, and more hidden spellings.
 - **Leave `hyprfall serve` on this computer.** With `--host` it listens to other computers without asking them for a token; Freefall's newer version does not allow that. `hyprfall talk` does not use it.
 - **What leaves the computer** is in the [README](README.md#privacy).
 

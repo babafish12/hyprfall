@@ -11,7 +11,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Licence: MIT"></a>
   <img src="https://img.shields.io/badge/Hyprland-0.57-17181c" alt="Tested with Hyprland 0.57">
-  <img src="https://img.shields.io/badge/version-0.8.0-ffc83d" alt="Version 0.8.0">
+  <img src="https://img.shields.io/badge/version-0.8.1-ffc83d" alt="Version 0.8.1">
 </p>
 
 <p align="center">
@@ -217,9 +217,9 @@ For each kind of step there is a setting: signing in, sending and posting, delet
 |---|---|
 | `"unless_said"` | Ask only if your own words did not ask for it. The default, except for paying. What is written on a page never counts as your words, and what is said without the name while it works only once Claude has taken it as meant for it. What you forbid afterwards ("but don't delete anything") makes it ask again. |
 | `"always"` | Ask every time. The default for paying and ordering. |
-| `"never"` | Never ask. |
+| `"never"` | Never ask. What is always refused stays refused. |
 
-**It can still go wrong.** It uses your real mouse and keyboard, and a model can misread a screen. Press Esc or say "stop" at any time. Freefall itself has stricter safety rules by now, which are not in here: some dangerous terminal commands that it refuses are not refused by Hyprfall. [SECURITY.md](SECURITY.md) says which.
+**It can still go wrong.** It uses your real mouse and keyboard, and a model can misread a screen. Press Esc or say "stop" at any time. Some commands in a terminal are refused whatever the settings say: deleting your home folder, the system or the whole disk, and running a script straight from the internet. That check reads the text and can be got around, so it is no sandbox, and Freefall itself refuses more by now. [SECURITY.md](SECURITY.md) has the details.
 
 ## Which Claude
 
@@ -334,11 +334,16 @@ It needs `bwrap`, `kwin_wayland`, `wf-recorder`, `ffmpeg`, `magick` and DMS. The
 
 ## Changelog
 
+**28 Dec 2026: 0.8.1**
+
+- New: deleting a home folder, a system folder or the whole disk is refused in every ordinary spelling, such as `rm -r -f ~` or `find ~ -delete`, and not only as `rm -rf`. No setting turns that off.
+- New: a script that is downloaded and run in the same line is refused, also when it is saved to a file first. This rule comes from Freefall.
+- Fixed: the list of last requests shows an answer without the asterisks of its markdown.
+
 **28 Dec 2026: 0.8.0**
 
 - Changed: Freefall for Hyprland is called Hyprfall now, with the command `hyprfall`, its own folders and a logo of its own. Settings, data and speech models come over by themselves, and "Freefall" still works as a name.
 - Changed: ordinary words and pairs of words that only sound like the name, such as "Überfall", "Firewall" or "very well", no longer wake it.
-- Fixed: the list of last requests shows an answer without the asterisks of its markdown.
 - Changed: this README is new, with recordings of the real program.
 - Removed: Freefall's website, pictures and release machinery, which belong to the original.
 

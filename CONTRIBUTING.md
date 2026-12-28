@@ -9,11 +9,13 @@ For a change to `hyprfall talk` these are the tests that matter. They need no mi
 ```bash
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -e ".[dev,local-stt]"
-.venv/bin/python -m pytest tests/test_talk_*.py tests/test_linux_*.py tests/test_new_name.py
+.venv/bin/python -m pytest tests/test_talk_*.py tests/test_linux_*.py tests/test_new_name.py tests/test_gate_shell_text.py
 ruff check . && ruff format --check .
 ```
 
 One test in the full suite fails if your clone also has Freefall as a remote: `test_this_tree_is_never_laxer_than_mains_tree` compares the safety rules with Freefall's newest ones, and those are stricter ([SECURITY.md](SECURITY.md) says where). In a plain clone it is skipped, and says why. It is left as it is on purpose.
+
+What is refused as text is in `src/freefall/safety/shell_text.py` and `gate.py`, and once more in Rust in `clients/brain/gate`. Both read the list in `clients/brain/gate/tests/fixtures/shell_text_cases.json`: add a line there for each change, one that is refused and one that is not. Test the check only, never run such a command.
 
 The rest of this page comes from Freefall and still holds for the shared code.
 

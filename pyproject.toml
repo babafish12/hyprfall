@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hyprfall"
-version = "0.8.0"
+version = "0.8.1"
 description = "Voice control for Hyprland that uses your own Claude Code: say what you want, and it happens with your mouse and keyboard"
 readme = "README.md"
 license = { text = "MIT" }
