@@ -338,6 +338,7 @@ It needs `bwrap`, `kwin_wayland`, `wf-recorder`, `ffmpeg`, `magick` and DMS. The
 
 - Changed: Freefall for Hyprland is called Hyprfall now, with the command `hyprfall`, its own folders and a logo of its own. Settings, data and speech models come over by themselves, and "Freefall" still works as a name.
 - Changed: ordinary words and pairs of words that only sound like the name, such as "Überfall", "Firewall" or "very well", no longer wake it.
+- Fixed: the list of last requests shows an answer without the asterisks of its markdown.
 - Changed: this README is new, with recordings of the real program.
 - Removed: Freefall's website, pictures and release machinery, which belong to the original.
 

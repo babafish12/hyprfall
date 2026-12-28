@@ -4,6 +4,32 @@ Nothing else belongs here: the window runs in the system's Python, without the
 rest of hyprfall.
 """
 
+import re
+
+_MARKS = (  # the simple markdown of an answer -> its words, where there is only room for plain text
+    (re.compile(r"^\s*```.*$\n?", re.M), ""),
+    (re.compile(r"^\s{0,3}#{1,6}\s+", re.M), ""),
+    (re.compile(r"^(\s*)[*+-]\s+", re.M), r"\1• "),
+    (re.compile(r"(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\w)"), r"\1"),
+    (re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\w*])"), r"\1"),
+)
+_CODE = re.compile(r"(`[^`\n]+`)")
+
+
+def without_marks(text: str) -> str:
+    """`text` without the marks of markdown; what stands in `code` stays as it is."""
+    kept: list[str] = []
+
+    def keep(found: re.Match) -> str:
+        kept.append(found[0][1:-1])
+        return f"\0{len(kept) - 1}\0"
+
+    text = _CODE.sub(keep, text.replace("\0", ""))
+    for mark, words in _MARKS:
+        text = mark.sub(words, text)
+    return re.sub(r"\0(\d+)\0", lambda found: kept[int(found[1])], text).strip()
+
+
 EN = {
     # notes on the screen
     "listening": "Listening …",

@@ -357,7 +357,7 @@ class Window(Adw.ApplicationWindow):
         self.past_rows, self.past_shown = [], history
         for item in history:
             row = Adw.ExpanderRow(title=GLib.markup_escape_text(item["said"]), title_lines=2, subtitle_lines=3)
-            row.set_subtitle(GLib.markup_escape_text(item["text"]))
+            row.set_subtitle(GLib.markup_escape_text(texts.without_marks(item["text"])))
             row.add_prefix(Gtk.Image(icon_name="object-select-symbolic" if item["ok"] else "dialog-warning-symbolic"))
             when = time.strftime("%H:%M", time.localtime(item["at"]))
             row.add_suffix(Gtk.Label(label=f"{when}  ·  {T('seconds', n=item['seconds'])}", css_classes=["dim-label"]))
