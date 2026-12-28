@@ -99,7 +99,7 @@ STATES = {
 class Stage:
     def __init__(self, answers):
         cfg = Config(
-            data_dir="/home/demo/.hyprfall",
+            data_dir=str(Path.home() / ".hyprfall"),
             stt_language="en",
             talk_always_listen=True,
             talk_messages="all",
@@ -114,7 +114,7 @@ class Stage:
             make_monitor=Monitor,
             make_conversation=self.conversation,
             trace=lambda line: print(line, flush=True),
-            config_path=Path("/home/demo/.config/hyprfall/config.toml"),
+            config_path=Path.home() / ".config/hyprfall/config.toml",
         )
         self.talk._load_speech = self.nothing
         self.talk._listen_as_set = lambda: None
