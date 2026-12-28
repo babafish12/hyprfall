@@ -164,7 +164,7 @@ def test_a_bluetooth_headset_only_when_they_chose_it_or_there_is_nothing_else(so
 def test_a_level_meter_is_no_call():
     outputs = [
         {"source": 1, "properties": {"application.name": "pavucontrol", "media.name": "Peak detect"}},
-        {"source": 1, "properties": {"application.name": "freefall"}},
+        {"source": 1, "properties": {"application.name": "hyprfall"}},
     ]
     assert mic.parse_source("mic", [source()], outputs).listeners == ()
 

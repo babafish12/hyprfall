@@ -1,4 +1,4 @@
-"""The words for what freefall shows the user, in their language (texts.py)."""
+"""The words for what hyprfall shows the user, in their language (texts.py)."""
 
 from __future__ import annotations
 

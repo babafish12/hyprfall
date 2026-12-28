@@ -56,12 +56,12 @@ class _Order:
     words: _Words
     said: str
     unsure: bool
-    named: str  # what of it was surely meant for freefall, a line for each time they spoke
+    named: str  # what of it was surely meant for hyprfall, a line for each time they spoke
 
 
 async def run(args: str, *, said: str, unsure: bool = False, named: str | None = None) -> Outcome:
     """What follows `desk` in a line. `said`: their own words. `unsure`: they
-    did not say the name, so it may not have been for freefall. `named`: the
+    did not say the name, so it may not have been for hyprfall. `named`: the
     part of `said` with the name, if that is not all or nothing."""
     words = _Words(args)
     verb = words.first()
@@ -212,7 +212,7 @@ async def _close(order: _Order) -> Outcome:
         raise NotDone(f"nothing is open there: {name}")
     ours = _own_processes()
     if not (theirs := [w for w in windows if w.get("pid") not in ours]):
-        raise NotDone(f"freefall itself runs in {name}")
+        raise NotDone(f"hyprfall itself runs in {name}")
     return await _end(desktop, theirs, name, by_force=order.verb == "kill")
 
 
@@ -280,7 +280,7 @@ def _takes_nothing_else(desktop: Desktop, windows: list[dict]) -> None:
 
 
 def _own_processes() -> set[int]:
-    """freefall and what it was started from, maybe a terminal."""
+    """hyprfall and what it was started from, maybe a terminal."""
     pids, pid = set(), os.getpid()
     while pid > 1:
         pids.add(pid)
@@ -635,7 +635,7 @@ def _allowed(b: binds.Bind, order: _Order) -> None:
     """Their keys do what they say, but not what takes more than that."""
     said = order.named
     if b.effect == "unknown":
-        raise NotDone(f"freefall cannot tell what {b.keys} does: they have to press it themselves")
+        raise NotDone(f"hyprfall cannot tell what {b.keys} does: they have to press it themselves")
     if b.effect == "kill" and not session.asks_for_force(said):
         raise NotDone(f"{b.keys} ends an app by force, which takes their own word for it")
     if b.effect in ("session", "menu") and not any(session.asks_for(way, said) for way in session.WAYS):

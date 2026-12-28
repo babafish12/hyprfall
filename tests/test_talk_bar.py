@@ -1,4 +1,4 @@
-"""Freefall in the bar of DMS: the plugin's files and the one entry in the
+"""Hyprfall in the bar of DMS: the plugin's files and the one entry in the
 shell's settings, against a stand-in for the running shell."""
 
 from __future__ import annotations
@@ -119,6 +119,8 @@ class Shell:
                 if not self.known or not (self.plugin / "plugin.json").exists():
                     return f"PLUGIN_NOT_FOUND: {bar.ID}"
                 return "loaded" if self.enabled and not self.error else "disabled"
+            case ("plugins", "enable" | "disable", name) if name != bar.ID:
+                pass
             case ("plugins", "enable" | "disable", _):
                 self.enabled = words[1] == "enable"
             case ("plugin-scan", "scan" | "rescan", *_):
@@ -133,7 +135,7 @@ def folder(tmp_path, monkeypatch):
     """The shell's folder in a home of its own, with one bar."""
     source = tmp_path / "source"
     shutil.copytree(bar.SOURCE, source)
-    (source / "FreefallOverlay.qml").touch()
+    (source / "HyprfallOverlay.qml").touch()
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/dms").touch(0o755)
     folder = tmp_path / "config/dms"
@@ -159,7 +161,32 @@ def widgets(shell, section="rightWidgets"):
 
 
 def backups(shell):
-    return sorted(shell.settings.parent.glob("settings.json.freefall-*"))
+    return sorted(shell.settings.parent.glob("settings.json.hyprfall-*"))
+
+
+def an_old_plugin(shell, **more):
+    old = shell.plugin.with_name(bar.OLD_ID)
+    old.mkdir(parents=True)
+    (old / "plugin.json").write_text(json.dumps({"id": bar.OLD_ID, **more}))
+    return old
+
+
+def test_it_takes_the_place_it_had_under_its_old_name(shell):
+    old = an_old_plugin(shell, command="/home/me/.local/bin/freefall")
+    was = {"id": bar.OLD_ID, "enabled": True}
+    shell.settings.write_text(as_the_shell_writes(settings(a_bar(right=[*RIGHT, was, "clock"]))), "utf-8")
+    shell.read()
+
+    bar.install()
+
+    assert widgets(shell) == [*RIGHT, bar.ENTRY, "clock"]
+    assert not old.exists() and f"plugins disable {bar.OLD_ID}" in shell.asked
+
+
+def test_a_plugin_of_that_name_from_somebody_else_stays(shell):
+    old = an_old_plugin(shell)
+    bar.install()
+    assert old.exists() and widgets(shell) == [bar.ENTRY, *RIGHT]
 
 
 def test_install_and_remove_leave_the_settings_as_they_were(shell):
@@ -198,7 +225,7 @@ def test_an_update_gets_a_folder_of_its_own_because_the_shell_keeps_what_it_read
 
     (new,) = [p for p in shell.plugin.iterdir() if p.is_dir()]
     assert new.name not in old and (new / "WidgetNew.qml").is_file()
-    assert f"./{new.name}/FreefallWidget.qml" in (shell.plugin / "plugin.json").read_text()
+    assert f"./{new.name}/HyprfallWidget.qml" in (shell.plugin / "plugin.json").read_text()
     assert f"plugin-scan rescan {bar.ID}" in shell.asked and shell.settings.read_bytes() == text
 
 
@@ -228,7 +255,7 @@ def test_a_dotfiles_repo_keeps_its_link(shell, tmp_path):
     shell.settings.symlink_to(real)
     bar.install()
     assert shell.settings.is_symlink() and bar.ID in real.read_text() and real.stat().st_mode & 0o777 == 0o640
-    assert not [p for p in tmp_path.iterdir() if "freefall-" in p.name]
+    assert not [p for p in tmp_path.iterdir() if "hyprfall-" in p.name]
 
 
 def test_a_change_made_in_the_shell_just_now_is_kept(shell):
@@ -367,8 +394,8 @@ def test_the_bar_has_a_word_for_every_mood():
 
 def test_that_they_were_heard_looks_like_part_of_the_work():
     """A pill of another width would jump, and a popout that closes takes "stop" away from under the mouse."""
-    source = {name: (bar.SOURCE / name).read_text("utf-8") for name in ("FreefallWidget.qml", "WidgetPill.qml")}
+    source = {name: (bar.SOURCE / name).read_text("utf-8") for name in ("HyprfallWidget.qml", "WidgetPill.qml")}
     lists = [found for text in source.values() for found in re.findall(r'\["\w+"(?:, "\w+")*\]', text)]
     assert [('"heard"' in moods) for moods in lists if '"working"' in moods] == [True] * 3
-    assert "opens: busy ||" in source["FreefallWidget.qml"]
+    assert "opens: busy ||" in source["HyprfallWidget.qml"]
     assert 'case "heard":' in (bar.SOURCE / "WidgetSign.qml").read_text("utf-8")

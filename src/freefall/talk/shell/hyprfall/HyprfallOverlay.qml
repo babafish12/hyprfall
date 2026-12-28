@@ -68,7 +68,7 @@ Item {
 
     // The compositor would let the windows fade in on top of what is drawn here.
     function _still() {
-        Quickshell.execDetached(["hyprctl", "eval", "hl.layer_rule({ name = 'freefall', match = { namespace = '^freefall:' }, no_anim = true })"]);
+        Quickshell.execDetached(["hyprctl", "eval", "hl.layer_rule({ name = 'hyprfall', match = { namespace = '^hyprfall:' }, no_anim = true })"]);
     }
     Component.onCompleted: _still()
 

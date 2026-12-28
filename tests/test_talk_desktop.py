@@ -1,4 +1,4 @@
-"""`freefall talk`, the part that acts: what runs, what asks first, how it
+"""`hyprfall talk`, the part that acts: what runs, what asks first, how it
 shares the desk with the user, and what ends a request for good."""
 
 from __future__ import annotations
@@ -358,7 +358,7 @@ def test_nothing_new_is_said_and_an_enlarged_part_comes_along(make):
     assert not first.changed and len(first.zooms) == 1 and not second.zooms
 
 
-def test_a_page_that_comes_late_is_noticed_but_not_freefalls_note(make):
+def test_a_page_that_comes_late_is_noticed_but_not_hyprfalls_note(make):
     desk = make()
     note = desk._image.copy()
     ImageDraw.Draw(note).rectangle((700, 5, 1270, 60), fill="black")
@@ -374,7 +374,7 @@ def test_a_page_that_comes_late_is_noticed_but_not_freefalls_note(make):
     asyncio.run(go())
 
 
-def test_freefalls_own_note_is_never_in_the_picture(make):
+def test_hyprfalls_own_note_is_never_in_the_picture(make):
     up, seen = [True], []
 
     class Eyes(Screen):
@@ -1012,7 +1012,7 @@ def test_their_hand_on_the_mouse_only_makes_it_wait(watched, clock):
     assert out == [None, None] and 0.3 < took < 1 and desk.backend.clicks == [(640, 400)]
 
 
-def test_after_a_click_of_theirs_freefall_looks_again_before_it_goes_on(watched):
+def test_after_a_click_of_theirs_hyprfall_looks_again_before_it_goes_on(watched):
     desk, monitor = watched()
 
     async def go():
@@ -1466,7 +1466,7 @@ def test_who_speaks_in_the_pause_is_heard_out(pausing):
         running = asyncio.create_task(desk.run(Step("click 640 400", "Senden")))
         await asyncio.sleep(0.4)
         assert desk.shown and not running.done() and not desk.backend.events
-        desk.go_on()  # it was nothing for freefall
+        desk.go_on()  # it was nothing for hyprfall
         return await asyncio.wait_for(running, 1)
 
     assert asyncio.run(go()) is None and desk.backend.clicks

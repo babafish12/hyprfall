@@ -80,7 +80,7 @@ _REFUSE = r"nein|nee?|nö|no|nope|nicht|nichts|keinen|nie|niemals|never|not|dont
 _ONLY_NO = re.compile(
     rf"(?=.*\b(?:{_REFUSE})\b)"
     rf"(?>(?:{_REFUSE}|ach|oh|ah|äh|ähm|also|doch|lieber|bitte|mal|das|es|so|da|jetzt|noch|auf|fall|mach|tu|sein|bleiben|"
-    r"freefall|please|do|that|it|this|now|wait|warte?|moment)(?: |\Z))++"
+    r"hyper ?fall|hyprfall|free ?fall|please|do|that|it|this|now|wait|warte?|moment)(?: |\Z))++"
 )
 _FORCED = (
     r"(?:erzwing\w*|erzwung\w*|zwing(?!end)\w*|gewaltsam|gewalt|hart|kill\w*|gekillt|forc\w+|abschie(?:ss|ß)\w*|abwürg\w*|"

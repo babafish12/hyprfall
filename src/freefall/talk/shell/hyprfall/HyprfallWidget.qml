@@ -6,7 +6,7 @@ import qs.Modules.Plugins
 import qs.Services
 import "WidgetWords.js" as Words
 
-// Whether freefall hears you, at a glance. There is one of these on every
+// Whether hyprfall hears you, at a glance. There is one of these on every
 // monitor, each with its own line to the service. How it looks is in WidgetPill.
 PluginComponent {
     id: root
@@ -121,8 +121,8 @@ PluginComponent {
 
     function settings() {
         closePopout();
-        // bar.py writes down where freefall is: the shell may not have it in its PATH.
-        Quickshell.execDetached([pluginService?.availablePlugins?.[pluginId]?.command ?? "freefall", "app"]);
+        // bar.py writes down where hyprfall is: the shell may not have it in its PATH.
+        Quickshell.execDetached([pluginService?.availablePlugins?.[pluginId]?.command ?? "hyprfall", "app"]);
     }
 
     function start() {
@@ -132,7 +132,7 @@ PluginComponent {
 
     Process {
         id: starter
-        command: ["systemctl", "--user", "start", "freefall-talk"]
+        command: ["systemctl", "--user", "start", "hyprfall-talk"]
         stderr: StdioCollector {
             id: complaint
         }

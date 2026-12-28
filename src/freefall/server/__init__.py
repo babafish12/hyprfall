@@ -23,6 +23,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from .. import names
 from ..config import ConfigError
 from ..redact import redact
 from .dispatch import DryRunOnly, MissingKey
@@ -30,7 +31,7 @@ from .session import Session
 
 
 def socket_path(port):
-    directory = Path.home() / ".freefall"
+    directory = names.data_dir()
     if sys.platform == "win32":
         directory.mkdir(parents=True, exist_ok=True)
         return directory / f"control-{port}.json"
@@ -42,7 +43,7 @@ def socket_path(port):
         directory.chmod(0o700)
         info = directory.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("~/.freefall must be private (0700)")
+        raise PermissionError(f"~/{directory.name} must be private (0700)")
     return directory / f"control-{port}.sock"
 
 

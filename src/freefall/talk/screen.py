@@ -1,4 +1,4 @@
-"""What freefall itself puts on the screen: short notes, messages, questions.
+"""What hyprfall itself puts on the screen: short notes, messages, questions.
 
 Notes are drawn by the compositor over everything, take no clicks and no
 focus. A message that should stay readable goes to the desktop's own
@@ -28,13 +28,13 @@ class Screen:
         """Replace the note that is up. Never an error: a note is a nicety."""
         shown = text if len(text) <= 110 else text[:109] + "…"
         self._lua(
-            "if freefall_note then pcall(function() freefall_note:dismiss() end) end "
-            f"freefall_note = hl.notification.create({{ text = {hypr.lua_string(shown)}, "
+            "if hyprfall_note then pcall(function() hyprfall_note:dismiss() end) end "
+            f"hyprfall_note = hl.notification.create({{ text = {hypr.lua_string(shown)}, "
             f"timeout = {round(seconds * 1000)}, color = {hypr.lua_string(color)}, font_size = 14 }})"
         )
 
     def clear(self) -> None:
-        self._lua("if freefall_note then pcall(function() freefall_note:dismiss() end) freefall_note = nil end")
+        self._lua("if hyprfall_note then pcall(function() hyprfall_note:dismiss() end) hyprfall_note = nil end")
 
     @staticmethod
     def _lua(code: str) -> None:
@@ -50,12 +50,12 @@ class Screen:
         try:
             process = await asyncio.create_subprocess_exec(
                 "notify-send",
-                "--app-name=freefall",
+                "--app-name=hyprfall",
                 "--icon=audio-input-microphone",
-                "--hint=string:x-dunst-stack-tag:freefall",
+                "--hint=string:x-dunst-stack-tag:hyprfall",
                 f"--expire-time={15000 if urgent else 8000}",
                 "--",
-                "freefall",
+                "hyprfall",
                 html.escape(text),
                 stderr=asyncio.subprocess.DEVNULL,
             )

@@ -1,6 +1,7 @@
 """Typed configuration from TOML + environment + CLI overrides.
 
-Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
+Lookup order (later wins): defaults, ~/.config/freefall/config.toml (Linux:
+~/.config/hyprfall/config.toml),
 ./freefall.toml, environment (FREEFALL_*), CLI flags. The
 working-directory file may not set keys, endpoints or safety settings
 (CWD_CONFIG_UNTRUSTED).
@@ -21,6 +22,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from . import names as called
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
@@ -71,7 +74,7 @@ FREEFALL_ENVS = {
 MAX_CONFIG_BYTES = 1024 * 1024
 CWD_CONFIG = Path("freefall.toml")
 CONFIG_PATHS = [
-    Path.home() / ".config" / "freefall" / "config.toml",
+    called.config_file(),
     CWD_CONFIG,
 ]
 # A config file in the working directory can ride along with a cloned repo.
@@ -100,7 +103,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "dexter_url",
         "dexter_allow_cleartext",
         "codex_bin",
-        # `freefall talk` runs on the user's Claude plan, hears the microphone
+        # `hyprfall talk` runs on the user's Claude plan, hears the microphone
         # and acts on the real desktop: a cloned repo has no say in any of it.
         "talk_hotkey",
         "talk_model",
@@ -311,8 +314,8 @@ class Config:
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
 
-    # `freefall talk` (Linux, Hyprland), all of it also in the settings window
-    # (`freefall app`). Hold talk_hotkey and speak ("" = no key), or say
+    # `hyprfall talk` (Linux, Hyprland), all of it also in the settings window
+    # (`hyprfall app`). Hold talk_hotkey and speak ("" = no key), or say
     # talk_name first with talk_always_listen on. Runs the user's own Claude
     # Code with talk_model at talk_effort ("" = the model's default). Speech
     # becomes text on this computer: `stt` if it names an on-device model,
@@ -321,7 +324,7 @@ class Config:
     talk_model: str = "claude-sonnet-5-6"
     talk_effort: str = "low"
     talk_always_listen: bool = False
-    talk_name: str = "Freefall"
+    talk_name: str = called.WAKE_WORDS[0]  # names.py has the others that count
     talk_name_variants: list[str] = field(default_factory=list)  # how speech-to-text writes the name
     talk_microphone: str = ""  # as `pactl list sources short` calls it; "" = picked by itself
     talk_pause_ms: int = 700  # silence that ends a sentence said after the name
@@ -367,7 +370,7 @@ class Config:
     # storage
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
-    data_dir: str = str(Path.home() / ".freefall")
+    data_dir: str = str(called.data_dir())
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).

@@ -1,6 +1,6 @@
 """The user's own keyboard and mouse on Linux, read from /dev/input.
 
-Listen-only: nothing is grabbed, held back or changed. Freefall's own input
+Listen-only: nothing is grabbed, held back or changed. Hyprfall's own input
 never shows up here. It goes through the compositor (linux.py) and not through
 a kernel device, so whatever is read here is the user.
 
@@ -34,7 +34,7 @@ KEY_ESC, KEY_ENTER, KEY_A, KEY_SPACE, KEY_KPENTER = 1, 28, 30, 57, 96
 BTN_MOUSE, BTN_TASK, BTN_TOOL_FINGER, BTN_TOUCH, BTN_LAST = 0x110, 0x117, 0x145, 0x14A, 0x15F
 REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0x00, 0x01, 0x06, 0x08
 ABS_X, ABS_Y = 0x00, 0x01
-# The two the rest of freefall knows, by their macOS key codes.
+# The two the rest of hyprfall knows, by their macOS key codes.
 KEYCODES = {KEY_ESC: 53, KEY_ENTER: 36, KEY_KPENTER: 76}
 # Left and right Control, Shift, Alt and Super.
 MODIFIERS = sum(1 << code for code in (29, 97, 42, 54, 56, 100, 125, 126))
@@ -181,7 +181,7 @@ def open_devices(known: Iterable[str] = (), *, keyboards_only: bool = False) -> 
 
 
 def modifiers_down(monitor) -> bool:
-    """Whether the user holds Control, Shift, Alt or Super: a key freefall
+    """Whether the user holds Control, Shift, Alt or Super: a key hyprfall
     presses now would become a shortcut."""
     for device in list(getattr(monitor, "_devices", {}).values()):
         try:

@@ -4,7 +4,7 @@ import qs.Widgets
 import qs.DCommon.Widgets
 
 // The box for typed requests. It has the keyboard while they write and gives
-// it back with Enter: freefall's own typing must reach the apps. A click takes
+// it back with Enter: hyprfall's own typing must reach the apps. A click takes
 // it again.
 Item {
     id: root

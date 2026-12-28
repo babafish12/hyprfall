@@ -1,11 +1,11 @@
 """One request's hands and eyes: run a step on the real desktop, look again.
 
-Every step passes freefall's safety gate. The gate judges a click by what it
+Every step passes hyprfall's safety gate. The gate judges a click by what it
 lands on. There is no element table on Linux, so Claude names the target
 (`Step.on`) and that is what the gate and the user get to see. Whether a step
 the gate stops at becomes a question is up to the user (consent.py).
 
-The user can take the mouse at any time. Freefall then waits until their hands
+The user can take the mouse at any time. Hyprfall then waits until their hands
 are still, looks again and goes on. While it only waits for something slow, they
 use the computer as they like, go to another window or lock the screen. Esc ends
 the request for good: nothing more is clicked or typed, whatever Claude sends.
@@ -63,7 +63,7 @@ SETTLE_MAX_S = 6.0
 SETTLE_SOON_S = 1.5  # the same after a wait, in which it had time enough, and when they have said something
 # A page that comes later than that is noticed while Claude is still thinking.
 WATCH_EVERY_S, LATE_DIFF = 0.1, 0.5
-NOTE_HEIGHT = 70  # the top of the monitor, where freefall's own note comes and goes
+NOTE_HEIGHT = 70  # the top of the monitor, where hyprfall's own note comes and goes
 # While it only waits: how often it looks for itself, and how many times in a
 # row nothing may move once something has happened. That grows every time Claude
 # then goes on waiting. An installation pauses all the time, and a conversation
@@ -104,7 +104,7 @@ KEYBOARD_VERBS = {"type", "press", "hold"}
 SAID_MORE = "the person has said something new"
 NOT_NOW = f"not run, {SAID_MORE}"
 
-# "delete" is Backspace in freefall's own key names (a Mac keyboard). Here it
+# "delete" is Backspace in hyprfall's own key names (a Mac keyboard). Here it
 # is the key with that word on it.
 _DELETE_KEY = re.compile(r"(?i)^(\s*(?:press|hold|release)\b.*?)\bdelete\b")
 
@@ -179,7 +179,7 @@ def look_at(screen, cfg: Config) -> View:
 
 
 def where(window: dict, cfg: Config) -> tuple[DisplayGeometry, int] | None:
-    """The monitor this window is on, unless they want freefall to see only
+    """The monitor this window is on, unless they want hyprfall to see only
     a certain one."""
     from ..capture import displays
 
@@ -303,9 +303,9 @@ class Desktop:
         screen,  # .grab(display, max_edge) -> PIL image
         backend,  # .post(OSEvent), .close()
         confirm: Confirm,
-        clear: Callable[[], None] = lambda: None,  # take freefall's own note off the screen
+        clear: Callable[[], None] = lambda: None,  # take hyprfall's own note off the screen
         working: Callable[[], None] = lambda: None,  # it may be up again: nothing is looked at now
-        hide: Callable[[], Awaitable[None]] | None = None,  # freefall's text and drawings, before a picture or a click
+        hide: Callable[[], Awaitable[None]] | None = None,  # hyprfall's text and drawings, before a picture or a click
         draw: Callable[[str, tuple[float, ...], str], None] = lambda kind, at, text: (
             None
         ),  # in the monitor's own pixels
@@ -665,7 +665,7 @@ class Desktop:
         return time.monotonic() - start
 
     async def _glimpse(self, stir: Stir, name: Stir, rests: int) -> bool:
-        """Freefall looks for itself, with all that it shows on the screen.
+        """Hyprfall looks for itself, with all that it shows on the screen.
         Whether the wait is over. Something of its own that came or went, an
         answer or the box, is no reason, and neither is a page that is still
         empty. That is only known once all of its own is hidden for a moment.

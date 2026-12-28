@@ -3,14 +3,15 @@ requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "freefall"
-version = "0.7.1"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+name = "hyprfall"
+version = "0.8.0"
+description = "Voice control for Hyprland that uses your own Claude Code: say what you want, and it happens with your mouse and keyboard"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "Freefall contributors" }]
+authors = [{ name = "Freefall contributors" }, { name = "Hyprfall contributors" }]
 classifiers = [
+  "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
@@ -100,7 +101,8 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
        "coverage==7.18.0"]
 
 [project.scripts]
-freefall = "freefall.cli:main"
+hyprfall = "freefall.cli:entry"
+freefall = "freefall.cli:entry"  # its name until 0.7
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -108,7 +110,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/freefall/update.py).
-freefall = ["tested_models.json", "update_keys.json", "model_picks.json", "talk/freefall.svg", "talk/shell/*/*"]
+freefall = ["tested_models.json", "update_keys.json", "model_picks.json", "talk/hyprfall.svg", "talk/shell/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

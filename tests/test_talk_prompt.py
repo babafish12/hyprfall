@@ -84,7 +84,7 @@ def test_a_report_says_what_happened_then_what_is_seen():
     assert "Meanwhile" not in text and "heard" not in text
 
 
-def test_what_was_said_to_freefall_needs_no_judging():
+def test_what_was_said_to_hyprfall_needs_no_judging():
     text = prompt.report([], seen="Screenshot.", news=[("und dann noch Physik", False), ("aber ohne Skript", False)])
     assert in_order(text, "Screenshot.", "'und dann noch Physik'", "'aber ohne Skript'", prompt.AT_ONCE)
     assert "without your name" not in text and "heard" not in text

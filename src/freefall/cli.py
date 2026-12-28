@@ -16,7 +16,7 @@ from contextlib import aclosing
 from pathlib import Path
 from typing import TextIO
 
-from . import __version__, app_status
+from . import __version__, app_status, names
 from .config import Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
@@ -1451,10 +1451,10 @@ class _ExactArgs(argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
-        prog="freefall",
+        prog=names.COMMAND,
         description="Voice-and-screen computer-use agent for macOS and Windows",
     )
-    p.add_argument("--version", action="version", version=f"freefall {__version__}")
+    p.add_argument("--version", action="version", version=f"{names.COMMAND} {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
@@ -1586,10 +1586,10 @@ def build_parser() -> argparse.ArgumentParser:
     talk.add_argument("--once", metavar="TEXT", help="do this one request, without the key and the microphone")
     talk.add_argument("--check", action="store_true", help="say what is missing, then exit")
     talk.set_defaults(func=cmd_talk)
-    window = sub.add_parser("app", help="settings and history of `freefall talk` in a window (Hyprland, GTK)")
+    window = sub.add_parser("app", help="settings and history of `hyprfall talk` in a window (Hyprland, GTK)")
     window.add_argument("--install", action="store_true", help="add it to the app launcher, then exit")
     window.set_defaults(func=cmd_app)
-    in_bar = sub.add_parser("bar", help="show in the top bar whether `freefall talk` hears you (DankMaterialShell)")
+    in_bar = sub.add_parser("bar", help="show in the top bar whether `hyprfall talk` hears you (DankMaterialShell)")
     in_bar.add_argument("action", choices=["install", "remove", "status"])
     in_bar.set_defaults(func=cmd_bar)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
@@ -1968,7 +1968,7 @@ def cmd_bar(args) -> int:
     return 0
 
 
-TALK_SETUP = 3  # something is missing: freefall-talk.service then does not start it again
+TALK_SETUP = 3  # something is missing: hyprfall-talk.service then does not start it again
 
 
 def cmd_talk(args) -> int:
@@ -2002,7 +2002,7 @@ def cmd_talk(args) -> int:
 
 
 def cmd_app(args) -> int:
-    """The settings window of `freefall talk`, in the system's own Python: that
+    """The settings window of `hyprfall talk`, in the system's own Python: that
     is the one with GTK."""
     from .talk import launch
 
@@ -2028,5 +2028,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def entry() -> int:
+    """The command itself, `hyprfall` and by its old name `freefall`."""
+    names.environment()
+    for line in names.bring_over():
+        print(line, file=sys.stderr)
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())

@@ -1,9 +1,9 @@
 """One conversation with the user's own Claude Code.
 
-Claude Code runs unmodified and signed in as the user left it; freefall never
+Claude Code runs unmodified and signed in as the user left it; hyprfall never
 reads or passes on that sign-in. It gets no tools at all: no shell, no files,
 none of the user's hooks, plugins, memory or MCP servers, and nothing is saved
-as a session. What it can do is write lines, and freefall runs those
+as a session. What it can do is write lines, and hyprfall runs those
 (run.py). Its environment is trimmed, so an API key in it is not used by
 accident.
 

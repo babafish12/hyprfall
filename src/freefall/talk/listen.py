@@ -45,7 +45,7 @@ PART_PAUSE_MS = 240  # people pause for a moment before they call a name
 AHEAD_MS = 120  # so much silence, and their words begin to become text
 MIN_PART_MS = 180
 SHORT_PAUSE_MS = 330  # enough when the words are a whole command, such as "stopp"
-AFTER_NAME_S = 7.0  # "Freefall?" and then nothing: how long it stays all ears
+AFTER_NAME_S = 7.0  # "Hyprfall?" and then nothing: how long it stays all ears
 ALIKE = 0.76  # how close to the name a word must sound
 MAYBE = 0.5  # only that close, and a longer look decides
 MAX_SPEECH_S = 60.0
@@ -88,7 +88,7 @@ def after_name(text: str, names: list[str], enough: float = ALIKE) -> str | None
         words = list(re.finditer(r"\S+", start))
         best, end = 0.0, 0
         for name in names:
-            most = len(name.split()) + 1  # "Freefall" may be written "free fall"
+            most = len(name.split()) + 1  # "Hyprfall" may be written "free fall"
             for n in range(1, min(most, len(words)) + 1):
                 score = alike(start[: words[n - 1].end()], name)
                 if score > best:
@@ -113,7 +113,7 @@ def last_stop(text: str, then: str = "", named: bool = False) -> str:
 
 
 def stop_by_name(text: str, names: list[str]) -> str:
-    """The stop in "das ist falsch, Freefall, stopp" and in "stopp, Freefall",
+    """The stop in "das ist falsch, Hyprfall, stopp" and in "stopp, Hyprfall",
     "" if there is none."""
     for word in list(re.finditer(r"\S+", text))[-10:]:  # it is short, and comes last
         if (then := after_name(text[word.start() :], names)) is not None:
@@ -173,9 +173,9 @@ class Ear:
     on_voice(on)              somebody speaks and has not called; off when that is over, or they have
     on_aside(words, crowded)  all of what they said. `crowded`: among people who talk to each other
 
-    What came before the name in the same breath ("das linke, Freefall, und dann
+    What came before the name in the same breath ("das linke, Hyprfall, und dann
     …") is an aside too, right before the on_said() with the rest. Is there no
-    rest ("das linke, Freefall, bitte"), all of it is one, after on_nothing().
+    rest ("das linke, Hyprfall, bitte"), all of it is one, after on_nothing().
 
     While the key is held (`record()`) all of it is for us, name or not, and
     `recorded()` has the words.

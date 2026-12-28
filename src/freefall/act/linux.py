@@ -38,7 +38,7 @@ KEYS = {
     "return": 28,
     "tab": 15,
     "space": 57,
-    "delete": 14,  # Backspace, as everywhere in freefall
+    "delete": 14,  # Backspace, as everywhere in hyprfall
     "forwarddelete": 111,
     "escape": 1,
     "home": 102,

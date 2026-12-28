@@ -1,4 +1,4 @@
-"""One request of `freefall talk`: what Claude writes, when a step needs a
+"""One request of `hyprfall talk`: what Claude writes, when a step needs a
 yes, the conversation with the user's own Claude Code, and how it all ends."""
 
 from __future__ import annotations

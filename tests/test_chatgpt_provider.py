@@ -107,7 +107,7 @@ def test_find_codex_uses_trusted_folders_and_never_installs(tmp_path):
     exe = make_exe(home / ".local/bin/codex")
     # The GUI app's bare PATH has no codex; ~/.local/bin is searched too.
     assert chatgpt.find_codex(None, env={"PATH": "/usr/bin:/bin"}, home=home) == str(exe)
-    assert chatgpt.find_codex(None, env={"PATH": "/usr/bin"}, home=tmp_path / "nobody") is None
+    assert chatgpt.find_codex(None, env={"PATH": str(tmp_path / "empty")}, home=tmp_path / "nobody") is None
     # An explicit absolute path wins and must be a trusted executable file.
     assert chatgpt.find_codex(SimpleNamespace(codex_bin=str(exe)), env={}, home=home) == str(exe)
     assert chatgpt.find_codex(SimpleNamespace(codex_bin=str(tmp_path / "missing")), env={}, home=home) is None

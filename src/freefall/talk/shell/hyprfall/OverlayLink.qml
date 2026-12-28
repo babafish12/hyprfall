@@ -16,7 +16,7 @@ Item {
     signal opened
     signal received(var message)
 
-    readonly property string _folder: `${Quickshell.env("XDG_RUNTIME_DIR")}/freefall`
+    readonly property string _folder: `${Quickshell.env("XDG_RUNTIME_DIR")}/hyprfall`
     property int _tries: 0
 
     function send(message) {

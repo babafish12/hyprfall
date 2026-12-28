@@ -1,7 +1,7 @@
-"""Everything `freefall talk` and its window show the user, in their language.
+"""Everything `hyprfall talk` and its window show the user, in their language.
 
 Nothing else belongs here: the window runs in the system's Python, without the
-rest of freefall.
+rest of hyprfall.
 """
 
 EN = {
@@ -22,12 +22,12 @@ EN = {
     "failed": "That did not work: {why}",
     "signed_out": "Claude Code is not signed in. Run `claude` in a terminal and sign in there.",
     "no_mic": "No microphone is set as the default input.",
-    "in_call": "The microphone is muted while {why} uses it. Freefall leaves it off.",
+    "in_call": "The microphone is muted while {why} uses it. Hyprfall leaves it off.",
     "ready": "Ready. {how}.",
     "locked": "The screen is locked.",
     "forgotten": "All forgotten.",
-    "no_overlay": "Freefall cannot write on the screen: its part of the top bar is not running. "
-    "Turn on “Icon in the top bar” in the settings, or run `freefall bar install`.",
+    "no_overlay": "Hyprfall cannot write on the screen: its part of the top bar is not running. "
+    "Turn on “Icon in the top bar” in the settings, or run `hyprfall bar install`.",
     # the pause before a step that sends or deletes
     "review_click": "About to click “{on}”  ·  Esc stops",
     "review_return": "About to press Return in “{on}”  ·  Esc stops",
@@ -36,7 +36,7 @@ EN = {
     "review_drag": "About to drag “{on}”  ·  Esc stops",
     "review_run": "About to run “{text}”  ·  Esc stops",
     # questions
-    "ask_title": "Freefall asks",
+    "ask_title": "Hyprfall asks",
     "yes": "Yes",
     "no": "No",
     "ask_click": "Click “{on}”?",
@@ -51,9 +51,9 @@ EN = {
     # problems
     "key_taken": "{key} is used by another binding. Choose another key.",
     "key_unknown": "{key} is not a key combination such as SUPER + SPACE.",
-    "not_running": "Freefall is not running",
+    "not_running": "Hyprfall is not running",
     # the window
-    "app": "Freefall",
+    "app": "Hyprfall",
     "page_status": "Overview",
     "page_voice": "Voice",
     "page_behaviour": "Behaviour",
@@ -88,7 +88,7 @@ EN = {
     "mic_off": "Microphone off until you press the key",
     "mic_silent": "No sound: {label}",
     "mute": "Mute",
-    "mute_about": "Freefall hears nothing any more. Holding the key still works.",
+    "mute_about": "Hyprfall hears nothing any more. Holding the key still works.",
     "history": "Last requests",
     "history_about": "Only in memory, gone after a restart",
     "history_empty": "Nothing yet",
@@ -109,7 +109,7 @@ EN = {
     "group_model_about": "Runs through your installed Claude Code and its sign-in.",
     "group_knows": "What Claude knows",
     "group_about": "About you",
-    "group_answers": "What Freefall shows",
+    "group_answers": "What Hyprfall shows",
     "group_mouse": "Mouse",
     "group_picture": "What Claude sees",
     "group_notes": "Messages",
@@ -118,14 +118,14 @@ EN = {
     "group_info": "Information",
     "level": "Level",
     "learn": "Practise the name",
-    "learn_about": "Say the name a few times. Freefall remembers how it is understood.",
+    "learn_about": "Say the name a few times. Hyprfall remembers how it is understood.",
     "learn_start": "Practise",
     "learn_say": "Say “{name}” now … {n} of 3",
     "learn_heard": "Understood: {what}",
     "learn_nothing": "Heard nothing",
     "learn_done": "Learned",
     "bar": "Icon in the top bar",
-    "bar_about": "Shows whether Freefall hears you, works or asks. Answers on the screen need it too",
+    "bar_about": "Shows whether Hyprfall hears you, works or asks. Answers on the screen need it too",
     "bar_missing": "Needs DankMaterialShell",
     "theme_color": "As the desktop",
     "theme_color_back": "Back to the desktop's colour",
@@ -146,7 +146,7 @@ EN = {
     "reset_start": "Reset",
     "autostart": "Start after login",
     "autostart_about": "Ready as soon as you are signed in",
-    "running": "Freefall is running",
+    "running": "Hyprfall is running",
     "running_since": "Version {version}",
     "log": "Log",
     "log_about": "Times and problems, never what you said",
@@ -178,7 +178,7 @@ EN = {
     "set_talk_followup_s_about": "Seconds after an answer; 0 turns it off",
     "set_talk_interject": "Cut in without the name",
     "set_talk_interject_about": "While a request runs, everything said near the microphone goes to Claude, also "
-    "without the name. Claude decides what was meant for Freefall",
+    "without the name. Claude decides what was meant for Hyprfall",
     "set_talk_pause_ms": "Pause that ends a sentence",
     "set_talk_pause_ms_about": "Milliseconds. Shorter is quicker, longer leaves time to think",
     "set_talk_in_calls": "Also while another program records",
@@ -282,19 +282,19 @@ DE = {
     "failed": "Das hat nicht geklappt: {why}",
     "signed_out": "Claude Code ist nicht angemeldet. Starte `claude` in einem Terminal und melde dich dort an.",
     "no_mic": "Es ist kein Mikrofon als Standardeingang eingestellt.",
-    "in_call": "Das Mikrofon ist stumm, und {why} benutzt es gerade. Freefall lässt es aus.",
+    "in_call": "Das Mikrofon ist stumm, und {why} benutzt es gerade. Hyprfall lässt es aus.",
     "ready": "Bereit. {how}.",
     "locked": "Der Bildschirm ist gesperrt.",
     "forgotten": "Alles vergessen.",
-    "no_overlay": "Freefall kann nicht auf den Bildschirm schreiben: Sein Teil der oberen Leiste läuft nicht. "
-    "Schalte in den Einstellungen „Symbol in der oberen Leiste“ ein oder starte `freefall bar install`.",
+    "no_overlay": "Hyprfall kann nicht auf den Bildschirm schreiben: Sein Teil der oberen Leiste läuft nicht. "
+    "Schalte in den Einstellungen „Symbol in der oberen Leiste“ ein oder starte `hyprfall bar install`.",
     "review_click": "Klickt gleich auf „{on}“  ·  Esc stoppt",
     "review_return": "Drückt gleich die Eingabetaste in „{on}“  ·  Esc stoppt",
     "review_delete": "Löscht gleich „{on}“  ·  Esc stoppt",
     "review_press": "Drückt gleich {keys}  ·  Esc stoppt",
     "review_drag": "Zieht gleich „{on}“  ·  Esc stoppt",
     "review_run": "Führt gleich „{text}“ aus  ·  Esc stoppt",
-    "ask_title": "Freefall fragt",
+    "ask_title": "Hyprfall fragt",
     "yes": "Ja",
     "no": "Nein",
     "ask_click": "„{on}“ anklicken?",
@@ -308,8 +308,8 @@ DE = {
     "here": "den Bildschirm",
     "key_taken": "{key} ist schon belegt. Wähle eine andere Taste.",
     "key_unknown": "{key} ist keine Tastenkombination wie SUPER + SPACE.",
-    "not_running": "Freefall läuft nicht",
-    "app": "Freefall",
+    "not_running": "Hyprfall läuft nicht",
+    "app": "Hyprfall",
     "page_status": "Übersicht",
     "page_voice": "Sprache",
     "page_behaviour": "Verhalten",
@@ -344,7 +344,7 @@ DE = {
     "mic_off": "Mikrofon aus, bis du die Taste drückst",
     "mic_silent": "Kein Ton: {label}",
     "mute": "Stumm",
-    "mute_about": "Freefall hört nichts mehr. Die Taste halten geht weiterhin.",
+    "mute_about": "Hyprfall hört nichts mehr. Die Taste halten geht weiterhin.",
     "history": "Letzte Aufträge",
     "history_about": "Nur im Arbeitsspeicher, nach einem Neustart weg",
     "history_empty": "Noch nichts",
@@ -365,7 +365,7 @@ DE = {
     "group_model_about": "Läuft über dein installiertes Claude Code und dessen Anmeldung.",
     "group_knows": "Was Claude weiss",
     "group_about": "Über dich",
-    "group_answers": "Was Freefall zeigt",
+    "group_answers": "Was Hyprfall zeigt",
     "group_mouse": "Maus",
     "group_picture": "Was Claude sieht",
     "group_notes": "Meldungen",
@@ -374,14 +374,14 @@ DE = {
     "group_info": "Informationen",
     "level": "Pegel",
     "learn": "Namen üben",
-    "learn_about": "Sag den Namen ein paar Mal. Freefall merkt sich, wie er verstanden wird.",
+    "learn_about": "Sag den Namen ein paar Mal. Hyprfall merkt sich, wie er verstanden wird.",
     "learn_start": "Üben",
     "learn_say": "Sag jetzt „{name}“ … {n} von 3",
     "learn_heard": "Verstanden: {what}",
     "learn_nothing": "Nichts gehört",
     "learn_done": "Gelernt",
     "bar": "Symbol in der oberen Leiste",
-    "bar_about": "Zeigt, ob Freefall dich hört, arbeitet oder fragt. Auch die Antworten auf dem Bildschirm brauchen es",
+    "bar_about": "Zeigt, ob Hyprfall dich hört, arbeitet oder fragt. Auch die Antworten auf dem Bildschirm brauchen es",
     "bar_missing": "Braucht DankMaterialShell",
     "theme_color": "Wie der Desktop",
     "theme_color_back": "Zurück zur Farbe des Desktops",
@@ -402,7 +402,7 @@ DE = {
     "reset_start": "Löschen",
     "autostart": "Nach dem Anmelden starten",
     "autostart_about": "Bereit, sobald du angemeldet bist",
-    "running": "Freefall läuft",
+    "running": "Hyprfall läuft",
     "running_since": "Version {version}",
     "log": "Protokoll",
     "log_about": "Zeiten und Probleme, nie was du gesagt hast",
@@ -433,7 +433,7 @@ DE = {
     "set_talk_followup_s_about": "Sekunden nach einer Antwort; 0 schaltet es aus",
     "set_talk_interject": "Ohne Namen dazwischenreden",
     "set_talk_interject_about": "Solange ein Auftrag läuft, geht alles an Claude, was beim Mikrofon gesagt wird, auch "
-    "ohne den Namen. Claude entscheidet, was davon für Freefall war",
+    "ohne den Namen. Claude entscheidet, was davon für Hyprfall war",
     "set_talk_pause_ms": "Pause, die einen Satz beendet",
     "set_talk_pause_ms_about": "Millisekunden. Kürzer ist schneller, länger lässt Zeit zum Überlegen",
     "set_talk_in_calls": "Auch wenn ein anderes Programm aufnimmt",
@@ -524,7 +524,7 @@ TEXTS = {"en": EN, "de": DE}
 
 
 def how_to(text, name: str, key: str) -> str:
-    """How to give freefall something to do. "" for what is switched off."""
+    """How to give hyprfall something to do. "" for what is switched off."""
     ways = [text("how_name", name=name)] * bool(name) + [text("how_key", key=key)] * bool(key)
     said = text("how_or").join(ways) or text("how_none")
     return said[0].upper() + said[1:]

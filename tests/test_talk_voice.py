@@ -1,4 +1,4 @@
-"""`freefall talk`, what it hears: a voice in all the other sounds, the name,
+"""`hyprfall talk`, what it hears: a voice in all the other sounds, the name,
 the end of a sentence, and the requests that need no Claude."""
 
 from __future__ import annotations
@@ -24,17 +24,20 @@ if sys.platform.startswith("linux"):
     from freefall.talk.listen import Ear, after_name, has_name, stop_by_name
 
 
+NAMES = ["Hyprfall", "Hyperfall", "Freefall"]  # names.WAKE_WORDS
+
+
 # --- the name
 
 
 @pytest.mark.parametrize(
     "said",
     [
-        "Freefall, öffne Firefox",
+        "Hyprfall, öffne Firefox",
         "Free Fall öffne Firefox",
         "Freifall, öffne Firefox",
         "Free fall. Öffne Firefox",
-        "Hey Freefall öffne Firefox",
+        "Hey Hyprfall öffne Firefox",
         "Also, Frefall, öffne Firefox",
         "Friefoll, öffne Firefox",
         "Freeform öffne Firefox",
@@ -42,8 +45,8 @@ if sys.platform.startswith("linux"):
     ],
 )
 def test_the_name_is_known_however_it_is_written(said):
-    assert after_name(said, ["Freefall"]).lower() == "öffne firefox"
-    assert after_name("Freefall?", ["Freefall"]) == ""
+    assert after_name(said, NAMES).lower() == "öffne firefox"
+    assert after_name("Hyprfall?", NAMES) == ""
 
 
 @pytest.mark.parametrize(
@@ -56,24 +59,24 @@ def test_the_name_is_known_however_it_is_written(said):
         "Vielleicht morgen",
         "Fragen wir ihn",
         "Freiwillig mache ich das",
-        "Er sagte Freefall",  # not at the beginning
+        "Er sagte Hyprfall",  # not at the beginning
         "",
     ],
 )
 def test_other_words_are_not_the_name(said):
-    assert after_name(said, ["Freefall"]) is None
+    assert after_name(said, NAMES) is None
 
 
 def test_the_name_is_found_wherever_it_stands():
     for said in (
-        "Mach das andere, Freefall",
+        "Mach das andere, Hyprfall",
         "und dann, Free Fall, das linke",
-        "Freefall?",
+        "Hyprfall?",
         "Das war gut, Friefall, danke",
     ):
-        assert has_name(said, ["Freefall"])
+        assert has_name(said, NAMES)
     for said in ("Auf jeden Fall", "Am Freitag vielleicht", "und dann das linke", ""):
-        assert not has_name(said, ["Freefall"])
+        assert not has_name(said, NAMES)
 
 
 def test_any_name_and_how_it_is_misheard():
@@ -85,37 +88,37 @@ def test_any_name_and_how_it_is_misheard():
 @pytest.mark.parametrize(
     "said, stop",
     [
-        ("Das ist falsch, Freefall, stopp!", "stopp!"),
+        ("Das ist falsch, Hyprfall, stopp!", "stopp!"),
         ("Das ist das falsche. Free fall, hör sofort auf.", "hör sofort auf."),
-        ("Stopp, Freefall!", "Stopp"),
+        ("Stopp, Hyprfall!", "Stopp"),
         ("Das ist falsch, hör auf, Friefall.", "hör auf"),
-        ("Brich das ab Freefall", "Brich das ab"),
+        ("Brich das ab Hyprfall", "Brich das ab"),
         ("Es reicht, three fall!", "Es reicht"),
-        ("Stopp, danke, Freefall", ""),
-        ("Stopp, jetzt sofort, Freefall", "Stopp jetzt sofort"),
-        ("Stopp, hey Freefall", "Stopp"),
+        ("Stopp, danke, Hyprfall", ""),
+        ("Stopp, jetzt sofort, Hyprfall", "Stopp jetzt sofort"),
+        ("Stopp, hey Hyprfall", "Stopp"),
     ],
 )
 def test_a_stop_with_the_name_anywhere_is_found(said, stop):
-    assert stop_by_name(said, ["Freefall"]) == stop
+    assert stop_by_name(said, NAMES) == stop
 
 
 @pytest.mark.parametrize(
     "said",
     [
-        "Vergiss es, Freefall, das andere",
-        "Lass das Freefall machen",
-        "Hör auf Freefall und mach Musik an",
-        "Stopp den Timer, Freefall",
-        "Mach das andere auf, Freefall",
-        "Ich glaube, Freefall stoppt",
+        "Vergiss es, Hyprfall, das andere",
+        "Lass das Hyprfall machen",
+        "Hör auf Hyprfall und mach Musik an",
+        "Stopp den Timer, Hyprfall",
+        "Mach das andere auf, Hyprfall",
+        "Ich glaube, Hyprfall stoppt",
         "Stopp, der Freitag",
         "Stopp!",  # nobody said the name
         "",
     ],
 )
 def test_the_name_and_something_else_is_no_stop(said):
-    assert stop_by_name(said, ["Freefall"]) == ""
+    assert stop_by_name(said, NAMES) == ""
 
 
 # --- the ear
@@ -124,7 +127,7 @@ def test_the_name_and_something_else_is_no_stop(said):
 class Heard:
     """An ear and what it reported, in order."""
 
-    def __init__(self, names=("Freefall",), **more):
+    def __init__(self, names=NAMES, **more):
         self.voice, self.log = Voice(), []
         self.ear = Ear(
             self.voice,
@@ -181,7 +184,7 @@ def slowly(h, takes):
 
 
 def test_the_name_and_a_request_in_one_breath():
-    assert listen("Freefall öffne Firefox", 1000) == [
+    assert listen("Hyprfall öffne Firefox", 1000) == [
         "called",
         "pause",
         ("early", "öffne Firefox", True),
@@ -190,7 +193,7 @@ def test_the_name_and_a_request_in_one_breath():
 
 
 def test_somebody_who_goes_on_after_a_pause_is_heard_out():
-    log = listen("Freefall öffne Moodle", 390, "und logge dich ein", 1000)
+    log = listen("Hyprfall öffne Moodle", 390, "und logge dich ein", 1000)
     assert [e for e in log if e[0] == "early"] == [
         ("early", "öffne Moodle", True),
         ("early", "öffne Moodle und logge dich ein", True),
@@ -209,7 +212,7 @@ def test_talk_without_the_name_is_not_even_written_down():
 
 
 def test_the_name_after_other_talk_and_a_short_pause():
-    log = listen("das ist so", 300, "Freefall scroll runter", 1000)
+    log = listen("das ist so", 300, "Hyprfall scroll runter", 1000)
     assert log[:2] == ["called", "pause"] and log[-1] == ("said", "scroll runter", True)
 
 
@@ -219,12 +222,12 @@ def test_after_an_answer_the_name_is_not_needed_for_a_while():
 
 
 def test_the_name_may_be_said_all_the_same():
-    assert listen("Freefall und jetzt Physik", 1000, opened=5)[-1] == ("said", "und jetzt Physik", True)
-    assert listen("Freefall", 1000, opened=5)[-1] == ("said", "", True)
+    assert listen("Hyprfall und jetzt Physik", 1000, opened=5)[-1] == ("said", "und jetzt Physik", True)
+    assert listen("Hyprfall", 1000, opened=5)[-1] == ("said", "", True)
 
 
 def test_only_the_name_leaves_it_listening():
-    log = listen("Freefall", 900, "öffne Firefox", 1000)
+    log = listen("Hyprfall", 900, "öffne Firefox", 1000)
     assert ("said", "", True) in log and log[-1] == ("said", "öffne Firefox", False)
 
 
@@ -234,9 +237,9 @@ def test_a_stop_counts_without_the_name_while_something_runs():
 
 
 def test_a_whole_command_does_not_wait_for_more():
-    log = listen("Freefall scroll runter", 420, pause_ms=1500, quick=lambda words: words == "scroll runter")
+    log = listen("Hyprfall scroll runter", 420, pause_ms=1500, quick=lambda words: words == "scroll runter")
     assert log[-1] == ("said", "scroll runter", True)
-    assert listen("Freefall öffne etwas", 420, pause_ms=1500)[-1][0] == "early"
+    assert listen("Hyprfall öffne etwas", 420, pause_ms=1500)[-1][0] == "early"
 
 
 @pytest.mark.parametrize("made_of_it", ["[cough]", "Yeah.", "Mm-hmm."])
@@ -266,7 +269,7 @@ def test_the_words_are_there_when_a_silence_has_become_a_pause(takes, at_the_pau
     async def go():
         h = Heard()
         slowly(h, takes)
-        sound, then = silence(300) + h.voice.say("Freefall öffne Firefox") + silence(1200), None
+        sound, then = silence(300) + h.voice.say("Hyprfall öffne Firefox") + silence(1200), None
         for i in range(0, len(sound), CHUNK):
             h.ear.feed(sound[i : i + CHUNK])
             if then is None and "pause" in h.log:
@@ -281,7 +284,7 @@ def test_the_words_are_there_when_a_silence_has_become_a_pause(takes, at_the_pau
 
 
 def test_a_breath_after_the_name_changes_nothing():
-    assert listen("Freefall", 150, "öffne Firefox", 1000) == [
+    assert listen("Hyprfall", 150, "öffne Firefox", 1000) == [
         "called",
         "pause",
         ("early", "öffne Firefox", True),
@@ -302,7 +305,7 @@ def test_next_to_people_who_talk_only_their_pauses_are_looked_at():
         at_first = await looks_at(300, "eins", 150, "zwei", 150, "drei", 300)
         await h.hear(*(p for n in range(listening.OTHERS) for p in (f"w{n}", 300)))
         later = await looks_at("eins", 150, "zwei", 150, "drei", 300)
-        return at_first, later, await h.hear("Freefall scroll runter", 1000)
+        return at_first, later, await h.hear("Hyprfall scroll runter", 1000)
 
     at_first, later, log = asyncio.run(go())
     assert (at_first, later) == (3, 1)
@@ -314,7 +317,7 @@ def test_what_begins_almost_like_the_name_gets_a_longer_look():
         h = Heard()
 
         async def transcribe(pcm, rate):
-            return first if len(pcm) / 2 / rate < 2.5 else "Freefall, scroll down"
+            return first if len(pcm) / 2 / rate < 2.5 else "Hyprfall, scroll down"
 
         h.voice.transcribe = transcribe
         return await h.hear(300, " ".join(f"w{n}" for n in range(16)), 1000)
@@ -363,7 +366,7 @@ def test_with_the_key_every_word_counts():
 def test_what_is_dropped_is_never_reported():
     async def go():
         h = Heard()
-        await h.hear(300, "Freefall öffne Firefox", 300)
+        await h.hear(300, "Hyprfall öffne Firefox", 300)
         h.ear.forget()
         return await h.hear(1000)
 
@@ -515,33 +518,33 @@ def test_a_noise_beside_a_request_is_nothing(made_of_it):
 
 def test_with_the_name_everything_is_as_it_always_is_and_as_fast():
     for parts in (
-        ("Freefall öffne Firefox", 1000),
-        ("Freefall öffne Moodle", 390, "und logge dich ein", 1000),
-        ("Freefall", 900, "öffne Firefox", 1000),
-        ("Freefall scroll runter", 420),
+        ("Hyprfall öffne Firefox", 1000),
+        ("Hyprfall öffne Moodle", 390, "und logge dich ein", 1000),
+        ("Hyprfall", 900, "öffne Firefox", 1000),
+        ("Hyprfall scroll runter", 420),
     ):
         quick = {"quick": lambda words: words == "scroll runter", "pause_ms": 700}
         assert without_the_voice(beside(*parts, **quick)) == listen(*parts, **quick)
 
 
 def test_who_has_called_is_no_voice_beside_the_request_any_more():
-    assert beside("Freefall öffne Firefox", 300)[:3] == [HEARD, "called", SILENT]
+    assert beside("Hyprfall öffne Firefox", 300)[:3] == [HEARD, "called", SILENT]
     assert HEARD not in beside("und jetzt Physik", 1000, opened=5)  # for us from the first sound on
 
 
 @pytest.mark.parametrize("before", ["das ist so", "danach öffnest du dann bitte noch die Physik"])
 def test_what_came_before_the_name_is_passed_on_first(before):
     """It may have been to somebody else, or half of what they want."""
-    log = beside(before, 300, "Freefall und dann Mathe", 1000)
+    log = beside(before, 300, "Hyprfall und dann Mathe", 1000)
     assert log[:3] == [HEARD, "called", SILENT]
     assert log[-2:] == [("aside", before, False), ("said", "und dann Mathe", True)]
-    log = beside(before, 300, "Freefall und dann Mathe", 1000, aside=lambda: False)
+    log = beside(before, 300, "Hyprfall und dann Mathe", 1000, aside=lambda: False)
     assert log[-1] == ("said", "und dann Mathe", True) and not [e for e in log if e[0] == "aside"]
 
 
 @pytest.mark.parametrize("before", ["okay", "ja genau"])
 def test_agreement_before_the_name_goes_nowhere_either(before):
-    log = beside(before, 300, "Freefall und dann Mathe", 1000)
+    log = beside(before, 300, "Hyprfall und dann Mathe", 1000)
     assert log[-1] == ("said", "und dann Mathe", True) and not [e for e in log if e[0] == "aside"]
 
 
@@ -556,7 +559,7 @@ def test_what_came_before_the_name_costs_no_time():
         return next(ms for ms in times if ("said", "und Mathe", True) in asyncio.run(go(*parts, ms)))
 
     before = "danach öffnest du dann bitte noch die Physik", 300
-    assert silent_until_said(*before, "Freefall und Mathe") == silent_until_said("Freefall und Mathe")
+    assert silent_until_said(*before, "Hyprfall und Mathe") == silent_until_said("Hyprfall und Mathe")
 
     async def stop():
         h = an_ear_beside_a_request()
@@ -568,7 +571,7 @@ def test_what_came_before_the_name_costs_no_time():
             return await write(pcm, rate)
 
         h.voice.transcribe = transcribe
-        return (await h.hear(300, "das ist doch alles ganz falsch so wie das da", 300, "Freefall stopp", 420))[-1]
+        return (await h.hear(300, "das ist doch alles ganz falsch so wie das da", 300, "Hyprfall stopp", 420))[-1]
 
     assert asyncio.run(stop()) == ("said", "stopp", True)
 
@@ -584,11 +587,11 @@ def test_whether_what_is_being_said_has_the_name_in_it():
         await h.hear(300, *parts)
         return h.ear.named
 
-    assert asyncio.run(go("Freefall das linke und dann noch das rechte bitte"))  # without a pause
-    assert asyncio.run(go("nein Freefall das andere", 180))
-    assert asyncio.run(go("das linke", 300, "mach das Freefall", 300, "und dann noch", 180))
+    assert asyncio.run(go("Hyprfall das linke und dann noch das rechte bitte"))  # without a pause
+    assert asyncio.run(go("nein Hyprfall das andere", 180))
+    assert asyncio.run(go("das linke", 300, "mach das Hyprfall", 300, "und dann noch", 180))
     assert not asyncio.run(go("nein das linke", 180))
-    assert not asyncio.run(go("Freefall das linke", 1000))  # that is over
+    assert not asyncio.run(go("Hyprfall das linke", 1000))  # that is over
 
 
 def test_a_correction_counts_at_once():
@@ -601,7 +604,7 @@ def test_a_correction_holds_with_its_first_word_even_if_they_go_on_and_on():
     at_once = "nein um", 60, "neun"  # 0.8 seconds, and there is more to come
     assert beside(*at_once) == [HEARD, "called", SILENT]
     assert beside("das linke Fenster", 300, *at_once)[-2:] == ["called", SILENT]
-    assert beside("Freefall um", 60, "neun") == [HEARD, "called", SILENT]
+    assert beside("Hyprfall um", 60, "neun") == [HEARD, "called", SILENT]
     assert beside("und dann um", 60, "neun") == [HEARD]
     assert beside(*at_once, crowd=True) == beside(*at_once, aside=lambda: False) == []
     long = "nein um neun Uhr ist es doch wirklich viel besser als um zehn"
@@ -663,30 +666,30 @@ def test_a_stop_after_something_else_is_only_a_stop():
 @pytest.mark.parametrize(
     "parts, stop",
     [
-        (["das ist falsch, Freefall, stopp"], "stopp"),
-        (["stopp, Freefall!"], "stopp"),
+        (["das ist falsch, Hyprfall, stopp"], "stopp"),
+        (["stopp, Hyprfall!"], "stopp"),
         (["es reicht, Friefall"], "es reicht"),
-        (["wir machen dann doch lieber das andere Fenster, Freefall, stopp"], "stopp"),  # after the first look
-        (["es reicht jetzt", 300, "Freefall"], "es reicht jetzt"),
-        (["Freefall, mach das zu, nein, Freefall, stopp"], "stopp"),
+        (["wir machen dann doch lieber das andere Fenster, Hyprfall, stopp"], "stopp"),  # after the first look
+        (["es reicht jetzt", 300, "Hyprfall"], "es reicht jetzt"),
+        (["Hyprfall, mach das zu, nein, Hyprfall, stopp"], "stopp"),
     ],
 )
-def test_a_stop_with_the_name_somewhere_else_is_said_to_freefall(parts, stop):
+def test_a_stop_with_the_name_somewhere_else_is_said_to_hyprfall(parts, stop):
     log = beside(*parts, 1100)
     assert log[-1] == ("said", stop, True) or log[-2:] == [("said", stop, True), SILENT]
     assert not [e for e in log if e[0] == "aside"]
 
 
 def test_the_name_in_the_middle_of_something_else_changes_nothing():
-    said = "mach es, Freefall, das andere"
+    said = "mach es, Hyprfall, das andere"
     assert beside(said, 1000) == [HEARD, ("aside", said, False), SILENT]
 
 
 @pytest.mark.parametrize("before", ["das andere Fenster", "danach öffnest du dann bitte noch die Physik"])
-@pytest.mark.parametrize("after", [["Freefall"], ["Freefall bitte"], ["Freefall", 300, "bitte danke"]])
+@pytest.mark.parametrize("after", [["Hyprfall"], ["Hyprfall bitte"], ["Hyprfall", 300, "bitte danke"]])
 def test_what_they_want_may_come_before_the_name(before, after):
     """Then the name does not make it surely theirs: they may have spoken to
-    somebody else and call freefall now."""
+    somebody else and call hyprfall now."""
     log = beside(before, 300, *after, 1000)
     every = " ".join([before, *(p for p in after if isinstance(p, str))])
     assert log[-2:] == ["nothing", ("aside", every, False)] and not [e for e in log if e[0] == "early"]
@@ -696,11 +699,11 @@ def test_what_they_want_may_come_before_the_name(before, after):
 def test_whoever_only_wants_it_to_stop_does_not_wait_long():
     slow = {"pause_ms": 1500}
     assert beside("hör sofort auf", 420, **slow)[-1] == ("said", "hör sofort auf", False)
-    assert beside("Freefall es reicht", 420, **slow)[-1] == ("said", "es reicht", True)
-    assert beside("das ist falsch, Freefall, stopp", 420, **slow)[-1] == ("said", "stopp", True)
+    assert beside("Hyprfall es reicht", 420, **slow)[-1] == ("said", "es reicht", True)
+    assert beside("das ist falsch, Hyprfall, stopp", 420, **slow)[-1] == ("said", "stopp", True)
     assert beside("hör sofort auf", 420, aside=lambda: False, **slow)[-1][0] == "said"  # there is a question to answer
     assert beside("lass das", 420, **slow)[-1][0] == "early"  # without the name that may be anything
-    assert listen("Freefall es reicht", 420, **slow)[-1][0] == "early"  # and there is nothing to stop
+    assert listen("Hyprfall es reicht", 420, **slow)[-1][0] == "early"  # and there is nothing to stop
 
 
 def test_an_aside_starts_nothing_ahead_even_if_text_takes_long():
@@ -724,19 +727,19 @@ def test_whether_it_is_wanted_is_asked_when_somebody_begins_to_speak():
 def test_among_people_who_talk_a_correction_may_be_anybodys():
     assert beside("nein nicht das", 1000, crowd=True) == [("aside", "nein nicht das", True)]
     assert beside("stopp mal", 1000, crowd=True)[-1] == ("said", "stopp mal", False)
-    assert beside("Freefall nein", 1000, crowd=True)[-1] == ("said", "nein", True)
+    assert beside("Hyprfall nein", 1000, crowd=True)[-1] == ("said", "nein", True)
 
 
 def test_among_people_who_talk_what_came_before_the_name_may_be_anybodys(monkeypatch):
     before = ("aside", "das linke Fenster", True)
-    assert beside("das linke Fenster", 300, "Freefall", 1000, crowd=True)[-2:] == [before, ("said", "", True)]
-    assert beside("das linke Fenster", 300, "Freefall bitte", 1000, crowd=True)[-2:] == [
+    assert beside("das linke Fenster", 300, "Hyprfall", 1000, crowd=True)[-2:] == [before, ("said", "", True)]
+    assert beside("das linke Fenster", 300, "Hyprfall bitte", 1000, crowd=True)[-2:] == [
         before,
         ("said", "bitte", True),
     ]
-    assert beside("es reicht", 300, "Freefall", 1000, crowd=True)[-1] == ("said", "es reicht", True)
+    assert beside("es reicht", 300, "Hyprfall", 1000, crowd=True)[-1] == ("said", "es reicht", True)
     monkeypatch.setattr(listening, "TALK_S", 1.5)
-    log = beside("und so geht der Film immer weiter", 300, "Freefall das linke", 1000, crowd=True)
+    log = beside("und so geht der Film immer weiter", 300, "Hyprfall das linke", 1000, crowd=True)
     assert log[-1] == ("said", "das linke", True) and not [e for e in log if e[0] == "aside"]
 
 
@@ -808,7 +811,7 @@ def test_a_voice_that_is_dropped_right_after_its_last_word_is_over_too(chunks_la
     assert asyncio.run(go()) == [HEARD, SILENT]
 
 
-@pytest.mark.parametrize("said, called", [("das linke", False), ("nein das linke", True), ("Freefall das linke", True)])
+@pytest.mark.parametrize("said, called", [("das linke", False), ("nein das linke", True), ("Hyprfall das linke", True)])
 def test_speech_to_text_that_fails_leaves_nothing_hanging(said, called):
     async def go(works):
         h = an_ear_beside_a_request()
@@ -841,7 +844,7 @@ def test_what_came_before_the_name_and_cannot_become_text_leaves_nothing_hanging
             return await write(pcm, rate)
 
         h.voice.transcribe = transcribe
-        await h.hear(300, "danach öffnest du dann bitte noch die Physik", 300, "Freefall und Mathe", 1000)
+        await h.hear(300, "danach öffnest du dann bitte noch die Physik", 300, "Hyprfall und Mathe", 1000)
         if drop:
             h.ear.forget()
         await h.hear(300)
@@ -872,11 +875,11 @@ def test_whatever_happens_every_call_has_an_end_and_every_voice(seed):
     pytest.importorskip("numpy")
     rng = random.Random(seed)
     sayings = (
-        "Freefall",
-        "Freefall das linke",
+        "Hyprfall",
+        "Hyprfall das linke",
         "nein das rechte",
         "und Physik",
-        "stopp, Freefall",
+        "stopp, Hyprfall",
         "stopp",
         "okay",
         "",
@@ -961,7 +964,7 @@ def heard_in(pcm):
 
         async def transcribe(sound, rate):
             h.voice.heard_s += len(sound) / 2 / rate
-            return "Freefall, scroll down"
+            return "Hyprfall, scroll down"
 
         h.voice.transcribe = transcribe
         await hear(h.ear.feed, pcm)

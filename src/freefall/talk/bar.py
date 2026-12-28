@@ -1,5 +1,5 @@
-"""Freefall in the bar of DMS (Dux Modular Shell, before that DankMaterialShell):
-puts the plugin (shell/freefall) into the shell's folder, turns it on and gives
+"""Hyprfall in the bar of DMS (Dux Modular Shell, before that DankMaterialShell):
+puts the plugin (shell/hyprfall) into the shell's folder, turns it on and gives
 it a place, or takes all of that away again.
 
 The shell has commands for plugins, but none for what is in a bar. That is in
@@ -25,7 +25,8 @@ from .. import __version__
 from .launch import own_command
 from .words import pick_language
 
-ID = "freefall"
+ID = "hyprfall"
+OLD_ID = "freefall"  # its name until 0.7
 SOURCE = Path(__file__).parent / "shell" / ID
 ENTRY = {"id": ID, "enabled": True}  # as the shell writes one itself
 SECTIONS = ("leftWidgets", "centerWidgets", "rightWidgets")
@@ -39,7 +40,7 @@ TEXTS = {
         "not_loaded": "DMS could not load the plugin. {why}",
         "no_bar": "No bar is turned on in DMS.",
         "not_taken": "DMS did not take the change to its bar. "
-        "Add “Freefall” to the bar's widgets in the settings of DMS.",
+        "Add “Hyprfall” to the bar's widgets in the settings of DMS.",
         "failed": "That did not work: {why}",
     },
     "de": {
@@ -49,7 +50,7 @@ TEXTS = {
         "not_loaded": "DMS konnte das Plugin nicht laden. {why}",
         "no_bar": "In DMS ist keine Leiste eingeschaltet.",
         "not_taken": "DMS hat die Änderung an der Leiste nicht übernommen. "
-        "Füge „Freefall“ in den Einstellungen von DMS zu den Widgets der Leiste hinzu.",
+        "Füge „Hyprfall“ in den Einstellungen von DMS zu den Widgets der Leiste hinzu.",
         "failed": "Das hat nicht geklappt: {why}",
     },
 }
@@ -67,7 +68,7 @@ def available() -> bool:
 
 
 def installed() -> bool:
-    """Whether a bar shows Freefall. Only looks at files."""
+    """Whether a bar shows Hyprfall. Only looks at files."""
     folder = _folder()
     try:
         return folder is not None and (_plugin(folder) / "plugin.json").is_file() and _shown(_bars(_settings(folder)))
@@ -76,7 +77,7 @@ def installed() -> bool:
 
 
 def install(language: str = "") -> None:
-    """Freefall first on the right of every bar that is on. If it is in one of
+    """Hyprfall first on the right of every bar that is on. If it is in one of
     them already it keeps its place there, and only the plugin is brought up to
     date. Takes a second, or RuntimeError with what to tell the user."""
     with _told(language):
@@ -96,6 +97,8 @@ def install(language: str = "") -> None:
         _tidy(_plugin(folder))
         if not _shown(_bars_now()):
             _change(folder, _with_entry)
+        if _is_old(_plugin(folder, OLD_ID)):  # the bar would show both
+            _drop(_plugin(folder, OLD_ID), OLD_ID)
 
 
 def remove(language: str = "") -> None:
@@ -149,8 +152,17 @@ def _until(true: Callable[[], bool]) -> bool:
 # --- the plugin
 
 
-def _plugin(folder: Path) -> Path:
-    return folder / "plugins" / ID
+def _plugin(folder: Path, name: str = ID) -> Path:
+    return folder / "plugins" / name
+
+
+def _is_old(plugin: Path) -> bool:
+    """Whether `freefall bar install` put it there, and not somebody else."""
+    try:
+        manifest = json.loads((plugin / "plugin.json").read_text("utf-8"))
+        return not plugin.is_symlink() and manifest["id"] == OLD_ID and "command" in manifest
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def _put_files(plugin: Path) -> bool:
@@ -199,8 +211,8 @@ def _tidy(plugin: Path) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _drop(plugin: Path) -> None:
-    _ask("plugins", "disable", ID)
+def _drop(plugin: Path, name: str = ID) -> None:
+    _ask("plugins", "disable", name)
     if plugin.is_symlink():
         plugin.unlink()
     else:
@@ -248,14 +260,14 @@ def _is_on(bar: dict) -> bool:
     return bool(bar.get("enabled")) and not bar.get("island") and not bar.get("dot")
 
 
-def _places(bars: list | None) -> list[tuple]:
-    """Where Freefall is, and whether it is on there."""
+def _places(bars: list | None, name: str = ID) -> list[tuple]:
+    """Where Hyprfall is, and whether it is on there."""
     return [
         (n, section, m, _is_on(bar) and (isinstance(widget, str) or widget.get("enabled") is not False))
         for n, bar in enumerate(bars or [])
         for section in SECTIONS
         for m, widget in enumerate(bar.get(section) or [])
-        if (widget if isinstance(widget, str) else widget.get("id")) == ID
+        if (widget if isinstance(widget, str) else widget.get("id")) == name
     ]
 
 
@@ -312,7 +324,8 @@ def _write(path: Path, text: str) -> None:
 
 
 def _with_entry(text: str) -> str:
-    """`text` with Freefall first on the right of every bar that is on."""
+    """`text` with Hyprfall first on the right of every bar that is on, or
+    where it was under its old name."""
     data = json.loads(text)
     if "barConfigs" not in data:  # nobody has changed a bar yet, so the shell has not written any down
         data["barConfigs"] = _bars_now() or []
@@ -320,6 +333,13 @@ def _with_entry(text: str) -> str:
     if not any(map(_is_on, data["barConfigs"])):
         raise _Problem("no_bar")
     text = _without_entry(text)  # it can be there and turned off
+    for n, section, m, _ in reversed(_places(data["barConfigs"], OLD_ID)):
+        _, start, end = _parse(text)[0]["barConfigs"][0][n][0][section][0][m]
+        text = text[:start] + text[start:end].replace(json.dumps(OLD_ID), json.dumps(ID)) + text[end:]
+    data = json.loads(text)
+    if _shown(data["barConfigs"]):
+        return text
+    text = _without_entry(text)
     bars = _parse(text)[0]["barConfigs"][0]
     for n, bar in reversed(list(enumerate(data["barConfigs"]))):  # from the end, so the others stay where they are
         if not _is_on(bar):

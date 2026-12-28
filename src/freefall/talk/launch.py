@@ -1,6 +1,6 @@
 """Starting the settings window (window.py) and putting it into the launcher.
 
-freefall usually lives in a Python of its own, without GTK. The window only
+hyprfall usually lives in a Python of its own, without GTK. The window only
 needs the system's Python with PyGObject, GTK 4 and libadwaita.
 """
 
@@ -12,7 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_ID = "ai.freefall.Talk"
+from .. import names
+
+APP_ID = "io.github.babafish12.Hyprfall"
+OLD_ID = "ai.freefall.Talk"
 HERE = Path(__file__).parent
 NEEDS = "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Adw"
 MISSING = (
@@ -29,10 +32,12 @@ def python_with_gtk() -> str | None:
 
 
 def own_command() -> str:
-    """How this freefall is started, for the launcher entry."""
+    """How this hyprfall is started, for the launcher entry."""
     found = Path(sys.argv[0])
     return (
-        str(found.absolute()) if found.name == "freefall" and found.exists() else shutil.which("freefall") or "freefall"
+        str(found.absolute())
+        if found.name in (names.COMMAND, names.OLD) and found.exists()
+        else shutil.which("hyprfall") or "hyprfall"
     )
 
 
@@ -40,16 +45,18 @@ def install() -> Path:
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     icon = data / "icons/hicolor/scalable/apps" / f"{APP_ID}.svg"
     icon.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(HERE / "freefall.svg", icon)
+    shutil.copyfile(HERE / "hyprfall.svg", icon)
     entry = data / "applications" / f"{APP_ID}.desktop"
     entry.parent.mkdir(parents=True, exist_ok=True)
     command = own_command().replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     entry.write_text(
-        "[Desktop Entry]\nType=Application\nName=Freefall\n"
+        "[Desktop Entry]\nType=Application\nName=Hyprfall\n"
         "Comment=Say what to do: settings and history\nComment[de]=Sagen, was zu tun ist: Einstellungen und Verlauf\n"
         f'Exec="{command}" app\nIcon={APP_ID}\nTerminal=false\nCategories=Utility;\n'
         f"Keywords=voice;speech;Sprache;Claude;\nStartupWMClass={APP_ID}\n"
     )
+    for old in (entry.with_name(f"{OLD_ID}.desktop"), icon.with_name(f"{OLD_ID}.svg")):
+        old.unlink(missing_ok=True)  # its name before, else it would be in the launcher twice
     return entry
 
 

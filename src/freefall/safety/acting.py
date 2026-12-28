@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from ..names import old_data_dir
+
 try:
     import fcntl
 except ImportError:  # Windows: msvcrt.locking below instead
@@ -57,8 +59,9 @@ class LockUnavailable(AgentActing):
 
 
 def lock_path() -> Path:
-    """Fixed per user: a run cannot pick another lock with --data-dir."""
-    return Path.home() / ".freefall" / FILE_NAME
+    """Fixed per user: a run cannot pick another lock with --data-dir. Hyprfall
+    uses the same one, so that it and a Freefall never act at the same time."""
+    return old_data_dir() / FILE_NAME
 
 
 def _try_lock(fd: int) -> bool:

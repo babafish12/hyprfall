@@ -1,4 +1,4 @@
-"""`freefall talk` and their Hyprland config: what a key does, what is open,
+"""`hyprfall talk` and their Hyprland config: what a key does, what is open,
 and what of it nobody else gets to see."""
 
 from __future__ import annotations

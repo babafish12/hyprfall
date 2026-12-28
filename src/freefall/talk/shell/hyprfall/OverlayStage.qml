@@ -75,7 +75,7 @@ PanelWindow {
     }
 
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "freefall:overlay"
+    WlrLayershell.namespace: "hyprfall:overlay"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
     OverlayGone {

@@ -82,7 +82,7 @@ def bound() -> list[Bind]:
     live = [
         b
         for b in hypr.query("binds")
-        if not b.get("catch_all") and not str(b.get("description")).startswith("freefall")
+        if not b.get("catch_all") and not str(b.get("description")).startswith("hyprfall")
     ]
     config: dict[tuple[int, str, str], list[dict]] = {}
     for item in _recorded:

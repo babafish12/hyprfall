@@ -1,0 +1,16 @@
+{
+  "id": "hyprfall",
+  "name": "Hyprfall",
+  "description": "Shows whether Hyprfall hears you, and what it shows you on the screen",
+  "version": "1.0.0",
+  "author": "Hyprfall contributors",
+  "type": "composite",
+  "capabilities": ["dankbar-widget", "daemon"],
+  "components": {
+    "widget": "./HyprfallWidget.qml",
+    "daemon": "./HyprfallOverlay.qml"
+  },
+  "icon": "mic",
+  "requires_dms": ">=2.2.0",
+  "permissions": ["process"]
+}

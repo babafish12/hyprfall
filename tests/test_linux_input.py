@@ -332,7 +332,7 @@ def test_a_shortcut_uses_the_labelled_key(desk):
     assert [g for g in desk.compositor.got if g[0] == "mods"][-2:] == [("mods", 4), ("mods", 0)]
 
 
-def test_backspace_and_delete_keep_freefalls_names(desk):
+def test_backspace_and_delete_keep_hyprfalls_names(desk):
     for key in ("delete", "forwarddelete"):
         desk.post(OSEvent("key_down", key=key))
         desk.post(OSEvent("key_up", key=key))

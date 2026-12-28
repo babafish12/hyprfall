@@ -45,7 +45,7 @@ PanelWindow {
     }
 
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "freefall:strip"
+    WlrLayershell.namespace: "hyprfall:strip"
     // Also while hidden: what they type then must not land in an app.
     WlrLayershell.keyboardFocus: _typing && !_letting ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
@@ -69,9 +69,9 @@ PanelWindow {
     on_TypingChanged: _watch()
 
     function _watch() {
-        const stop = "for _, b in ipairs(freefall_clicks or {}) do pcall(function() b:remove() end) end freefall_clicks = nil";
-        const start = ["mouse:272", "mouse:273"].map(button => `hl.bind('${button}', hl.dsp.event('freefall-click'), { non_consuming = true })`);
-        Quickshell.execDetached(["hyprctl", "eval", _typing ? `${stop} freefall_clicks = { ${start.join(", ")} }` : stop]);
+        const stop = "for _, b in ipairs(hyprfall_clicks or {}) do pcall(function() b:remove() end) end hyprfall_clicks = nil";
+        const start = ["mouse:272", "mouse:273"].map(button => `hl.bind('${button}', hl.dsp.event('hyprfall-click'), { non_consuming = true })`);
+        Quickshell.execDetached(["hyprctl", "eval", _typing ? `${stop} hyprfall_clicks = { ${start.join(", ")} }` : stop]);
     }
 
     Connections {
@@ -81,7 +81,7 @@ PanelWindow {
         function onRawEvent(event) {
             if (event.name === "configreloaded")
                 root._watch();
-            else if (event.name === "custom" && event.data === "freefall-click" && !box.pointed)
+            else if (event.name === "custom" && event.data === "hyprfall-click" && !box.pointed)
                 box.typing = false;
         }
     }

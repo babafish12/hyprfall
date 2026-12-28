@@ -1,7 +1,7 @@
-"""What freefall puts on the screen for the person: an answer to read, marks
+"""What hyprfall puts on the screen for the person: an answer to read, marks
 drawn over the apps, a caption under the bar and the box for typed requests.
 
-The desktop's own shell draws it (shell/freefall/FreefallOverlay.qml), at the
+The desktop's own shell draws it (shell/hyprfall/HyprfallOverlay.qml), at the
 other end of the control socket. This side knows what is up there and when it
 must not be: before a picture is taken or something is clicked, `hide()` waits
 until a frame without any of it has been on the screen.
@@ -36,10 +36,10 @@ PLACES = {
 CONTENT, TOAST, INPUT = "content", "toast", "input"
 EVERYTHING = frozenset({CONTENT, TOAST, INPUT})
 
-EVENT = "freefall-escape"
+EVENT = "hyprfall-escape"
 # hl.unbind("Escape") would also drop a binding of the user's own, so ours is
 # kept in a variable of the compositor's Lua.
-UNBIND = "if freefall_escape then pcall(function() freefall_escape:remove() end) end freefall_escape = nil"
+UNBIND = "if hyprfall_escape then pcall(function() hyprfall_escape:remove() end) end hyprfall_escape = nil"
 AFTER_TYPING_S = 0.3  # so long after the box is closed, the Esc that closed it may arrive here
 
 
@@ -380,14 +380,14 @@ class EscKey:
         event = hypr.lua_string(EVENT)
         own = ", ".join(map(hypr.lua_string, _own_keyboards()))
         flags = f"non_consuming = true, description = {event}, device = {{ inclusive = false, list = {{ {own} }} }}"
-        hypr.lua(f'{UNBIND} freefall_escape = hl.bind("Escape", hl.dsp.event({event}), {{ {flags} }})')
+        hypr.lua(f'{UNBIND} hyprfall_escape = hl.bind("Escape", hl.dsp.event({event}), {{ {flags} }})')
 
     def unbind(self) -> None:
         hypr.lua(UNBIND)
 
 
 def _own_keyboards() -> list[str]:
-    """What Hyprland calls the keyboard freefall types on (act/linux.py): an Esc
+    """What Hyprland calls the keyboard hyprfall types on (act/linux.py): an Esc
     that is one of its own steps is meant for the app alone. It is named after
     the program, and numbered while the one before is still there."""
     names = ["hl-virtual-keyboard"]

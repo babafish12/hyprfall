@@ -1,4 +1,4 @@
-"""The settings of `freefall talk`: what there is, what is allowed, and
+"""The settings of `hyprfall talk`: what there is, what is allowed, and
 writing one into the user's config file.
 
 The config file stays the one place for them. A change in the window replaces
@@ -132,7 +132,7 @@ def write(path: Path, key: str, value) -> None:
         raise ValueError(f"{path} could not be changed safely; set {key} there by hand")
     path.parent.mkdir(parents=True, exist_ok=True)
     target = path.resolve()  # a dotfiles repo keeps its link
-    fd, temporary = tempfile.mkstemp(dir=target.parent, prefix=".freefall-")
+    fd, temporary = tempfile.mkstemp(dir=target.parent, prefix=".hyprfall-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(new)

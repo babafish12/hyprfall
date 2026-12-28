@@ -1,4 +1,4 @@
-"""What it costs `freefall talk` to listen all day, how fast it is and how well it hears.
+"""What it costs `hyprfall talk` to listen all day, how fast it is and how well it hears.
 
     .venv/bin/python scripts/bench_talk_speech.py                  # everything, a minute per scene
     .venv/bin/python scripts/bench_talk_speech.py fan typing --seconds 30
@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORDED = ROOT / "tests" / "fixtures" / "voice"
 RATE = 16_000
 CHUNK_MS = 30
-NAME = "Freefall"
+NAME = "Hyprfall"
 VOICE_DB, ROOM_DB = -32.0, -74.0  # how loud somebody at the desk is, and a quiet room
 PLAIN = ("scroll", "new tab", "stop")  # what would run at once, without waiting for more
 
@@ -232,7 +232,7 @@ class Espeak:
         return sound
 
 
-# --- a scene: sound, and what is said to freefall in it
+# --- a scene: sound, and what is said to hyprfall in it
 
 
 @dataclass

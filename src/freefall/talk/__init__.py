@@ -1,7 +1,7 @@
-"""`freefall talk`: say what you want, and it happens (Linux with Hyprland).
+"""`hyprfall talk`: say what you want, and it happens (Linux with Hyprland).
 
 The agent is the user's own Claude Code, signed in the way they signed it in.
-It has no tools. It writes one command per line, and freefall runs each line
+It has no tools. It writes one command per line, and hyprfall runs each line
 on the real screen the moment it is complete.
 
 Hearing

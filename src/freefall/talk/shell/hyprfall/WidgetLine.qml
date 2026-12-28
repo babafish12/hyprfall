@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// The line to the running `freefall talk`. `talk` is what it last said about
+// The line to the running `hyprfall talk`. `talk` is what it last said about
 // itself, and null from the moment the line is gone: nothing old is ever shown.
 Item {
     id: root
@@ -11,7 +11,7 @@ Item {
     property bool wantsLevels: false
     signal heard(real level)
 
-    readonly property string folder: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/freefall"
+    readonly property string folder: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/hyprfall"
     property int tries: 0
 
     function send(message) {

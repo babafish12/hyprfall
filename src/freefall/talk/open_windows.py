@@ -190,8 +190,8 @@ class Desktop:
 
     def _level(self, said: str, window: dict, surely: bool = False) -> float | None:
         names = own_names(window)
-        if APP_ID.lower() in names:  # freefall's own settings: only by that name
-            return 0 if "freefall" in said.split() else None
+        if APP_ID.lower() in names:  # hyprfall's own settings: only by that name
+            return 0 if "hyprfall" in said.split() else None
         app = self._app(window)
         if app is not None:
             names |= {app.name.lower(), app.id.lower(), app.program.lower()} - _NO_NAMES

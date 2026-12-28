@@ -2,7 +2,7 @@
 
 Both ship with PulseAudio and with PipeWire's stand-in for it. `Recorder`
 makes one recording: a microphone the user has muted is switched on for it and
-off again right after, also when freefall crashes in between. `Stream` hears
+off again right after, also when hyprfall crashes in between. `Stream` hears
 the microphone all the time and follows the user from one device to another.
 """
 
@@ -18,11 +18,11 @@ from typing import Callable
 RATE = 16_000
 TAIL_S = 0.15  # people let go of the key while the last word still sounds
 TOOLS = ("parec", "pactl")
-CLIENT = "freefall"
+CLIENT = "hyprfall"
 CHUNK_MS = 30
 CHUNK = RATE // 1000 * CHUNK_MS * 2  # bytes
 RETRY_S = 3.0
-# Switches the microphone on, waits until freefall closes the pipe (or dies,
+# Switches the microphone on, waits until hyprfall closes the pipe (or dies,
 # which closes it too) and switches it off again.
 _GUARD = 'trap \'\' TERM INT HUP; pactl set-source-mute "$1" 0; read -r _; pactl set-source-mute "$1" 1'
 
@@ -84,7 +84,7 @@ async def microphones() -> list[tuple[str, str]]:
 def _automatic(default: str, sources: list[dict]) -> str:
     """The system's default, unless that is a Bluetooth headset and there is
     another one: while a headset's microphone is on, all it plays sounds like
-    a phone call, and freefall may listen all day."""
+    a phone call, and hyprfall may listen all day."""
     if not any(s.get("name") == default and _bluetooth(s) for s in sources):
         return default
     others = [s for s in sources if _plugged_in(s) and not _bluetooth(s)]
@@ -132,7 +132,7 @@ def parse_source(name: str, sources: list[dict], outputs: list[dict]) -> Source:
 
 
 def _ours(output: dict) -> bool:
-    """freefall itself, or a level meter that only shows how loud it is."""
+    """hyprfall itself, or a level meter that only shows how loud it is."""
     p = output.get("properties") or {}
     meter = "peak" in str(p.get("media.name") or "").lower() or p.get("resample.peaks") or p.get("stream.monitor")
     return p.get("application.name") == CLIENT or bool(meter)

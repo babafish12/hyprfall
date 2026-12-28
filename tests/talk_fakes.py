@@ -1,4 +1,4 @@
-"""What the tests of `freefall talk` use in place of a voice, a microphone, a
+"""What the tests of `hyprfall talk` use in place of a voice, a microphone, a
 screen and Claude."""
 
 from __future__ import annotations

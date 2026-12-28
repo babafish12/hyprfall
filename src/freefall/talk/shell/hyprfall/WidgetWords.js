@@ -1,6 +1,6 @@
 .pragma library
 
-// What the bar says, in the two languages freefall speaks. `word` stands in
+// What the bar says, in the two languages hyprfall speaks. `word` stands in
 // the pill, `about` in its tooltip and its popout.
 
 var DE = {
@@ -18,20 +18,20 @@ var DE = {
         muted: "Stumm"
     },
     about: {
-        off: "Freefall läuft nicht und hört nichts.",
-        starting: "Freefall hört gleich zu.",
+        off: "Hyprfall läuft nicht und hört nichts.",
+        starting: "Hyprfall hört gleich zu.",
         open: "Sprich einfach weiter, auch ohne „{name}“ zu sagen.",
-        listening: "Freefall hört dich gerade.",
-        thinking: "Freefall versteht, was du gesagt hast.",
+        listening: "Hyprfall hört dich gerade.",
+        thinking: "Hyprfall versteht, was du gesagt hast.",
         working: "„{said}“",
-        heard: "Freefall hat dich gehört und sieht es sich gleich an.",
-        muted: "Freefall hört nichts, bis du es wieder einschaltest."
+        heard: "Hyprfall hat dich gehört und sieht es sich gleich an.",
+        muted: "Hyprfall hört nichts, bis du es wieder einschaltest."
     },
     title: {
-        asking: "Freefall fragt",
+        asking: "Hyprfall fragt",
         problem: "Es fehlt etwas"
     },
-    // Why it is deaf, by what freefall says of the microphone.
+    // Why it is deaf, by what hyprfall says of the microphone.
     deaf: {
         none: ["Kein Mikro", "Es ist kein Mikrofon da."],
         on: ["Kein Ton", "Vom Mikrofon kommt nichts an."],
@@ -61,7 +61,7 @@ var DE = {
     unmute: "Wieder zuhören",
     type: "Tippen statt sprechen",
     settings: "Einstellungen",
-    no_start: "Freefall liess sich nicht starten"
+    no_start: "Hyprfall liess sich nicht starten"
 };
 
 var EN = {
@@ -79,17 +79,17 @@ var EN = {
         muted: "Muted"
     },
     about: {
-        off: "Freefall is not running and hears nothing.",
-        starting: "Freefall will hear you in a moment.",
+        off: "Hyprfall is not running and hears nothing.",
+        starting: "Hyprfall will hear you in a moment.",
         open: "Just go on talking, even without saying “{name}”.",
-        listening: "Freefall hears you right now.",
-        thinking: "Freefall is working out what you said.",
+        listening: "Hyprfall hears you right now.",
+        thinking: "Hyprfall is working out what you said.",
         working: "“{said}”",
-        heard: "Freefall has heard you and looks at it in a moment.",
-        muted: "Freefall hears nothing until you turn it on again."
+        heard: "Hyprfall has heard you and looks at it in a moment.",
+        muted: "Hyprfall hears nothing until you turn it on again."
     },
     title: {
-        asking: "Freefall asks",
+        asking: "Hyprfall asks",
         problem: "Something is missing"
     },
     deaf: {
@@ -121,7 +121,7 @@ var EN = {
     unmute: "Listen again",
     type: "Type instead of talking",
     settings: "Settings",
-    no_start: "Freefall could not be started"
+    no_start: "Hyprfall could not be started"
 };
 
 function of(language) {
@@ -132,7 +132,7 @@ function fill(text, values) {
     return text.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? "");
 }
 
-// How to give freefall something to do. A name or a key that is off is "".
+// How to give hyprfall something to do. A name or a key that is off is "".
 function how(words, name, key) {
     const ways = [];
     if (name)

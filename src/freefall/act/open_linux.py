@@ -1,8 +1,8 @@
 """`open "name"` on Linux: an app, a folder or a web link.
 
 An app that already has a window comes to the front; otherwise it is started.
-Everything is started by the compositor, not by freefall: a program that hung
-off freefall's own service would be killed with it.
+Everything is started by the compositor, not by hyprfall: a program that hung
+off hyprfall's own service would be killed with it.
 """
 
 from __future__ import annotations

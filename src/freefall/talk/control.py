@@ -1,4 +1,4 @@
-"""The line between the running `freefall talk` and what shows it: the settings
+"""The line between the running `hyprfall talk` and what shows it: the settings
 window, the symbol in the top bar and the text on the screen.
 
 A Unix socket in the user's runtime folder, for this user only. One JSON
@@ -22,7 +22,7 @@ FROM_OVERLAY = {"hidden", "dismissed", "expired", "typing"}
 
 def socket_path(env: dict[str, str] | None = None) -> Path:
     env = dict(os.environ) if env is None else env
-    return Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "freefall" / "talk.sock"
+    return Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "hyprfall" / "talk.sock"
 
 
 class Control:

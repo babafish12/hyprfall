@@ -1,9 +1,9 @@
 """What Claude writes, line by line: `command | what it lands on`.
 
-The commands are freefall's own (commands.py), and `desk ...` for the window
+The commands are hyprfall's own (commands.py), and `desk ...` for the window
 manager (desk.py). `show`, `circle`, `box`, `arrow` and `note` put something on
 the screen for the person to read, `clear` takes all of it away. `heard` comes
-first when words said without the name were for freefall, `heard 2` when only
+first when words said without the name were for hyprfall, `heard 2` when only
 the second of them were. Three words end an answer: `look` (or `look 20`, in so
 many seconds), `done "..."` and `ignore`. Models do not always keep to the
 letter, so bullets, code fences and a sentence in between are no error.

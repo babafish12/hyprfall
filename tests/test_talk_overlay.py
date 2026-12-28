@@ -1,4 +1,4 @@
-"""`freefall talk`: the text and the drawings on the screen. What is up there,
+"""`hyprfall talk`: the text and the drawings on the screen. What is up there,
 when it has to be out of the way, and that it goes by itself or with Esc."""
 
 from __future__ import annotations
@@ -479,7 +479,7 @@ def qml(folder: Path, test: str) -> None:
         path.write_text(source)
         with (path.parent / "qmldir").open("a") as qmldir:
             qmldir.write(f"{'singleton ' * ('Singleton' in source)}{path.stem} {path.name}\n")
-    plugin = Path(o.__file__).parent / "shell" / "freefall"
+    plugin = Path(o.__file__).parent / "shell" / "hyprfall"
     (folder / "tst_it.qml").write_text(test.replace("PLUGIN", plugin.as_uri()))
     # Without a theme of the desktop, which would connect to that.
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software", "QT_QPA_PLATFORMTHEME": ""}
@@ -987,8 +987,8 @@ def test_esc_is_bound_only_while_something_is_up(compositor):
         await until(lambda: compositor["bound"] and compositor["writers"])
         code = compositor["lua"][-1]
         assert "non_consuming = true" in code and '"hl-virtual-keyboard"' in code and "inclusive = false" in code
-        happens("custom>>freefall-talk")
-        happens("custom>>freefall-escape")
+        happens("custom>>hyprfall-talk")
+        happens("custom>>hyprfall-escape")
         await until(lambda: not shell.overlay.showing)
         await until(lambda: not compositor["bound"])
         shell.overlay.mark("note", 1, 2, text="da")
@@ -1019,7 +1019,7 @@ def test_esc_is_bound_again_after_a_reload(compositor):
         compositor["bound"] = 0
         happens("configreloaded>>")
         await until(lambda: compositor["bound"])
-        happens("custom>>freefall-escape")
+        happens("custom>>hyprfall-escape")
         await until(lambda: not shell.overlay.showing)
 
     with_esc(compositor, steps)
@@ -1030,14 +1030,14 @@ def test_the_esc_that_closes_the_box_leaves_the_answer_up(compositor):
         shell.overlay.say("Eins.")
         await until(lambda: compositor["bound"] and compositor["writers"])
         shell.overlay.received({"do": "typing", "on": True, "open": True})
-        happens("custom>>freefall-escape")
+        happens("custom>>hyprfall-escape")
         await asyncio.sleep(0.02)
         shell.overlay.received({"do": "typing", "on": False, "open": False})
-        happens("custom>>freefall-escape")
+        happens("custom>>hyprfall-escape")
         await asyncio.sleep(0.02)
         assert shell.overlay.showing
         shell.overlay._typed_at -= o.AFTER_TYPING_S
-        happens("custom>>freefall-escape")
+        happens("custom>>hyprfall-escape")
         await until(lambda: not shell.overlay.showing)
 
     with_esc(compositor, steps)

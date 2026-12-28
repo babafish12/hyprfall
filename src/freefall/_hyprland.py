@@ -166,10 +166,10 @@ def windows() -> list[dict]:
 
 def layers() -> set[str]:
     """The desktop's own surfaces, by address: bar, launcher, popups. Not
-    freefall's text and drawings."""
+    hyprfall's text and drawings."""
     levels = [level for monitor in query("layers").values() for level in monitor.get("levels", {}).values()]
     surfaces = [surface for level in levels for surface in level]
-    return {s["address"] for s in surfaces if not str(s.get("namespace") or "").startswith("freefall")}
+    return {s["address"] for s in surfaces if not str(s.get("namespace") or "").startswith("hyprfall")}
 
 
 def workspace_key(workspace: Mapping[str, Any] | None) -> str:

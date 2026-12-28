@@ -194,7 +194,7 @@ class VirtualKeyboard:
 
     def keymap(self, text: str) -> None:
         data = text.encode() + b"\0"
-        fd = os.memfd_create("freefall-keymap", os.MFD_CLOEXEC)
+        fd = os.memfd_create("hyprfall-keymap", os.MFD_CLOEXEC)
         try:
             with os.fdopen(os.dup(fd), "wb") as f:
                 f.write(data)

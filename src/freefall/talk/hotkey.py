@@ -1,6 +1,6 @@
 """The key to hold while speaking, bound in the running Hyprland.
 
-The binding is made while freefall runs and never written into the user's
+The binding is made while hyprfall runs and never written into the user's
 config. Pressing it makes the compositor send an event on its own event
 socket, so nothing has to be started before the recording can begin.
 
@@ -18,7 +18,7 @@ from .. import _hyprland as hypr
 from ..act import interrupt_linux as evdev
 from ..act.linux import KEYS, user_keymap
 
-EVENT = "freefall-talk"
+EVENT = "hyprfall-talk"
 POLL_S = 0.01
 MODIFIERS = {
     "SHIFT": 1,

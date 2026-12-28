@@ -1,4 +1,4 @@
-"""What somebody says while freefall is at work: that it stops, that something
+"""What somebody says while hyprfall is at work: that it stops, that something
 is not right, or nothing that matters. All the rest can wait until the step is
 done.
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from ..audio.utterance import _norm, is_stop
+from ..names import SPOKEN
 
 # These change nothing, wherever they stand.
 _SMALL = (
@@ -30,9 +31,9 @@ def _only(these: str) -> re.Pattern[str]:
 _AROUND = re.compile(
     r"\b(?:das (?:ist|war) falsch|falsch|wrong|nein|nee?|no|nope|halt|warte?|moment|wait|sofort|endlich|einfach|"
     r"hier|here|there|right|immediately|(?:kannst|konntest|wurdest) du|(?:can|could|would) you|du sollst|"
-    rf"(?:ich habe?|habe? ich)(?: doch)? gesagt|i said|freefall|{_SMALL})\b"
+    rf"(?:ich habe?|habe? ich)(?: doch)? gesagt|i said|{SPOKEN}|{_SMALL})\b"
 )
-# What freefall is doing, and not something on the screen.
+# What hyprfall is doing, and not something on the screen.
 _WORK = (
     r"(?:das(?: ganze)?|es|dies|alles|damit|(?:den|diesen) (?:auftrag|vorgang|befehl|task|job)|"
     r"(?:die|diese) (?:aufgabe|aktion|anfrage)|it|that|this|everything|the (?:request|task|job))"
@@ -53,7 +54,7 @@ _STOPS, _STOPS_OR_LEAVES = _only(_STOP), _only(f"{_STOP}|{_LEAVE}")
 
 def stops(words: str, named: bool = True) -> bool:
     """Whether all they want is that it stops. `named`: they said so to
-    freefall. Without the name only what cannot mean anything else counts."""
+    hyprfall. Without the name only what cannot mean anything else counts."""
     rest = " ".join(_AROUND.sub(" ", _norm(words)).split())
     return is_stop(words) or (_STOPS_OR_LEAVES if named else _STOPS).fullmatch(rest) is not None
 
@@ -129,7 +130,7 @@ _IDLE = _only(
     r"einverstanden|(?:das )?(?:passt|stimmt)(?: so| schon)?|(?:es )?lauft|weiter so|got it|i see|all? ?right|"
     r"well done|good job|(?:danke|merci)(?: ?schon| sehr| dir| vielmals?)?|(?:vielen|besten) dank|"
     r"thanks|thank you|(?:very|so) much|a lot|bitte|please|gerne?|"
-    r"aha+|ach(?: ?so)?|so+|also|na(?: ?ja)?|eben|wow|uff|puh|[aeou]h+m?|um|[hm]+|(?:ha|he|hi){2,}|freefall"
+    r"aha+|ach(?: ?so)?|so+|also|na(?: ?ja)?|eben|wow|uff|puh|[aeou]h+m?|um|[hm]+|(?:ha|he|hi){2,}|" + SPOKEN
 )
 
 

@@ -1,4 +1,4 @@
-"""One request: Claude writes lines, freefall runs them, until all of it is done.
+"""One request: Claude writes lines, hyprfall runs them, until all of it is done.
 
 An answer ends with `look` (Claude gets a fresh screenshot and goes on) or
 with `done`. A line runs the moment it is complete, while Claude still writes
@@ -53,7 +53,7 @@ class Result:
     text: str
     ok: bool
     reason: str = ""  # why it stopped, if it did
-    ignored: bool = False  # it was not meant for freefall
+    ignored: bool = False  # it was not meant for hyprfall
     shown: bool = False  # `text` is on the screen already
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -196,7 +196,7 @@ class Run:
 
     @property
     def _doubtful(self) -> bool:
-        """Perhaps none of it was meant for freefall."""
+        """Perhaps none of it was meant for hyprfall."""
         return self.unsure and not self._taken and all(said.aside for said in self._since)
 
     def _undecided(self) -> list[Said]:

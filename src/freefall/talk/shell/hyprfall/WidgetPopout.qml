@@ -4,7 +4,7 @@ import qs.Common
 import qs.DCommon.Widgets
 
 // What a click on the pill opens when there is more to say than its word:
-// what freefall is doing, what it asks, or why it does not hear.
+// what hyprfall is doing, what it asks, or why it does not hear.
 Column {
     id: root
 
@@ -13,8 +13,8 @@ Column {
     readonly property bool asks: bar.mood === "asking"
     readonly property bool busy: !asks && (bar.busy || bar.mood === "thinking" || bar.mood === "working")
 
-    // The popout that holds this, from the shell. While freefall works, it may
-    // not take the keyboard or the next click: both can be freefall's.
+    // The popout that holds this, from the shell. While hyprfall works, it may
+    // not take the keyboard or the next click: both can be hyprfall's.
     property var parentPopout: null
     readonly property bool _aside: busy || asks
 

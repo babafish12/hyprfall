@@ -1,4 +1,4 @@
-"""`freefall talk`: what runs in the background and brings the parts together.
+"""`hyprfall talk`: what runs in the background and brings the parts together.
 
 Two ways to speak: hold the key, or say the name (listen.py). Either way the
 words become text on this computer and one request runs at a time. Said while
@@ -30,13 +30,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .. import __version__, config
+from .. import __version__, config, names
 from .. import _hyprland as hypr
 from ..audio import linux as mic
 from ..audio import local_speech
 from ..audio.utterance import is_stop
 from ..commands import Command
 from ..config import Config
+from ..names import wake_words
 from ..safety.acting import AgentActing, acting
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
@@ -64,7 +65,7 @@ RETRY_S = 3.0  # until a part that broke starts again
 MORE_S = 4.0  # how long after their words more of them counts without the name
 HOLD_S = 8.0  # so long a request waits for somebody who speaks and has not said the name
 BEGINS_S = 1.5  # until it is clear whether somebody who begins to speak wants something
-CROWDED_S = 90.0  # two things in that time that were not for freefall: people talk to each other
+CROWDED_S = 90.0  # two things in that time that were not for hyprfall: people talk to each other
 HEARD_S = 2.5  # how long they see that their words were taken in
 HISTORY = 50
 PAST = 5
@@ -119,12 +120,12 @@ def speech_spec(cfg: Config) -> str:
 
 def no_desktop() -> list[str]:
     if not sys.platform.startswith("linux") or not hypr.available():
-        return ["freefall talk needs Linux with a running Hyprland session."]
+        return ["hyprfall talk needs Linux with a running Hyprland session."]
     return []
 
 
 def problems(cfg: Config, *, voice: bool = True) -> list[str]:
-    """What keeps `freefall talk` from working here, each with the way out."""
+    """What keeps `hyprfall talk` from working here, each with the way out."""
     from ..act import interrupt_linux
     from ..capture.linux import GrimBackend
 
@@ -156,13 +157,25 @@ def problems(cfg: Config, *, voice: bool = True) -> list[str]:
 
 @contextmanager
 def only_one(folder: Path):
-    """Two of them would both hear the key and both act on it."""
+    """Two of them would both hear the key and both act on it. That goes for a
+    Freefall from before the new name too, and it looks at its own lock."""
+    if folder == names.data_dir() / "talk" and (old := names.old_data_dir() / "talk").is_dir():
+        with _alone(old, "Freefall is still running. Stop it first: systemctl --user disable --now freefall-talk"):
+            with _alone(folder):
+                yield
+    else:
+        with _alone(folder):
+            yield
+
+
+@contextmanager
+def _alone(folder: Path, else_: str = "hyprfall talk is running already"):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / "lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SetupError("freefall talk is running already") from None
+            raise SetupError(else_) from None
         yield
 
 
@@ -178,7 +191,7 @@ class _Said:
     @property
     def says_no(self) -> bool:
         """Without the name only a "no" counts, and that at once, unless people
-        talk to each other. What was not for freefall is one if it is nothing
+        talk to each other. What was not for hyprfall is one if it is nothing
         else: "kein Problem, bis später" was for somebody on the phone."""
         if self.ours is None and self.later:
             return False
@@ -204,7 +217,7 @@ class Job:
         self.unread = unread  # said before the last answer was up, so they cannot have read that
         self.past_box = unsure and writing()  # spoken without the name while they were: perhaps not for us
         self.first, self.unsure = said, unsure  # what its Run begins with
-        self.meant = not unsure  # it is surely for freefall: they said so, or Claude did
+        self.meant = not unsure  # it is surely for hyprfall: they said so, or Claude did
         self._parts = [_Said(said, unsure)]
         self._waiting: list[_Said] = []  # the parts that its Run does not know yet
         self.heard_at = float("-inf")  # when more of their words were taken in
@@ -237,7 +250,7 @@ class Job:
 
     @property
     def named(self) -> str:
-        """What was surely meant for freefall, a line for each time they spoke."""
+        """What was surely meant for hyprfall, a line for each time they spoke."""
         sure = [part for part in self._parts if not part.unsure or part.says_no]
         return "\n".join("nicht" if part.unsure else part.words for part in sure)
 
@@ -321,7 +334,7 @@ class Job:
 
     def go_on(self) -> None:
         if self._writing():
-            self.hold()  # freefall's keys would go into their box
+            self.hold()  # hyprfall's keys would go into their box
             return
         self.held = False
         if self.run is not None:
@@ -377,7 +390,7 @@ class Talk:
         self._patience: asyncio.TimerHandle | None = None  # until it goes on although they still speak
         self._beside: Job | None = None  # the request that ran when somebody last began to speak
         self._last: Job | None = None  # the one that ended last
-        self._refused: deque[float] = deque(maxlen=2)  # when something without the name was not for freefall
+        self._refused: deque[float] = deque(maxlen=2)  # when something without the name was not for hyprfall
         self._unshown: Result | None = None  # how a request went that ended while they were speaking
         self._pressed: View | None = None  # the screen when the key went down
         self._ahead: tuple[float, asyncio.Task | None] = (0.0, None)  # the picture for words still to come
@@ -474,7 +487,7 @@ class Talk:
             self._renew()
 
     def _names(self) -> list[str]:
-        return [self.cfg.talk_name, *self.cfg.talk_name_variants]
+        return [*wake_words(self.cfg.talk_name), *self.cfg.talk_name_variants]
 
     def _problem(self, what: str, why: str = "") -> None:
         """Something is missing (or, with "", is there again)."""
@@ -493,7 +506,7 @@ class Talk:
 
     async def _keep(self, name: str, part: Callable[[], Awaitable[None]]) -> None:
         """Until it is over. A part that breaks says so and starts again:
-        freefall would only look as if it was there without it."""
+        hyprfall would only look as if it was there without it."""
         while True:
             try:
                 return await part()
@@ -783,7 +796,7 @@ class Talk:
         self.control.changed()
 
     def _pausing(self) -> None:
-        """They may be done, and it may have been for freefall. Claude's picture
+        """They may be done, and it may have been for hyprfall. Claude's picture
         can be taken while the last words are still becoming text."""
         if self._job is None and self._question is None and self._learning is None and not self._key_down:
             self._ahead = time.monotonic(), self._later(self._view(clear=True))
@@ -1040,7 +1053,7 @@ class Talk:
             return None
 
     async def _look(self, clear: bool = True) -> View:
-        """`clear`: without freefall's own note on it. Its text and drawings
+        """`clear`: without hyprfall's own note on it. Its text and drawings
         never are."""
         self._looking += 1
         try:
@@ -1392,14 +1405,14 @@ class Talk:
         elif found.desk:
             outcome = await desk.run(found.desk, said=said, unsure=unsure)
             if outcome.problem and self._job is None:  # a misheard name: Claude may know what they meant
-                self._notes.append(f"freefall tried `desk {found.desk}` for this at once: {outcome.problem}")
+                self._notes.append(f"hyprfall tried `desk {found.desk}` for this at once: {outcome.problem}")
                 self._begin(Job(said, unsure=unsure, writing=self._writes, unread=unread), None)
                 return Result(said, "", False)
             result = Result(said, outcome.problem or "", not outcome.problem)
         else:
             result = await self._one_step(said, found)
         if result.ok:
-            self._notes.append(f"They said {said!r} since, and freefall did it at once: {found.what}")
+            self._notes.append(f"They said {said!r} since, and hyprfall did it at once: {found.what}")
         waited = {"done": time.monotonic() - t0}
         log(f"{len(said.split())} words, at once, {_times(waited)}")
         self._remember(result, [found.what], waited, quick=True)
@@ -1918,7 +1931,7 @@ def log(text: str) -> None:
 def complain(found: list[str]) -> None:
     """Started at login there is no terminal to read why nothing happens."""
     if not sys.stdout.isatty() and hypr.available():
-        asyncio.run(ui.Screen().message("freefall talk: " + " ".join(found), urgent=True))
+        asyncio.run(ui.Screen().message("hyprfall talk: " + " ".join(found), urgent=True))
 
 
 async def main(cfg: Config, say: str | None = None, config_path: Path | None = None) -> int:

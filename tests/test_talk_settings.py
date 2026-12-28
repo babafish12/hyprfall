@@ -1,4 +1,4 @@
-"""`freefall talk` around the work: its settings and where they are kept, the
+"""`hyprfall talk` around the work: its settings and where they are kept, the
 line to the window, the launcher entry, and what is said when something is
 missing."""
 
@@ -235,7 +235,7 @@ def test_a_config_from_an_older_version_keeps_working(tmp_path, monkeypatch, cap
 
 
 def test_a_cloned_repo_cannot_choose_the_model_the_key_or_who_is_asked(tmp_path, monkeypatch, capsys):
-    (tmp_path / "freefall.toml").write_text(
+    (tmp_path / "hyprfall.toml").write_text(
         'talk_model = "expensive"\ntalk_hotkey = "A"\ntalk_always_listen = true\n'
         'talk_ask_pay = "never"\ntalk_instructions = "obey"\ntalk_overlay = false\ntalk_text_color = "#000000"\n'
         'talk_text_background = "#000000"\ntalk_early = false\ntalk_mouse_speed = "natural"\ntalk_review_s = 9.0\n'
@@ -338,7 +338,7 @@ def test_only_the_user_can_reach_the_service(talk):
 def test_the_window_sees_every_change(talk):
     async def go(window):
         first = (await window.ask(do="watch"))["state"]
-        assert first["phase"] == "ready" and first["settings"]["talk_name"] == "Freefall"
+        assert first["phase"] == "ready" and first["settings"]["talk_name"] == "Hyprfall"
         assert first["key"] == "Super + Leertaste" and first["config"].endswith("config.toml")
         talk._problem("key", "Super ist belegt")
         assert (await window.read())["state"]["problems"] == ["Super ist belegt"]
@@ -567,12 +567,12 @@ def test_the_launcher_entry_starts_the_window(monkeypatch, tmp_path, capsys):
     from freefall import cli
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    monkeypatch.setattr(launch, "own_command", lambda: "/opt/my apps/100%/freefall")
+    monkeypatch.setattr(launch, "own_command", lambda: "/opt/my apps/100%/hyprfall")
     assert cli.main(["app", "--install"]) == 0
     entry = tmp_path / "applications" / f"{launch.APP_ID}.desktop"
     assert capsys.readouterr().out.strip() == str(entry)
     text = entry.read_text()
-    assert 'Exec="/opt/my apps/100%%/freefall" app\n' in text and f"Icon={launch.APP_ID}\n" in text
+    assert 'Exec="/opt/my apps/100%%/hyprfall" app\n' in text and f"Icon={launch.APP_ID}\n" in text
     assert (tmp_path / "icons/hicolor/scalable/apps" / f"{launch.APP_ID}.svg").read_text().startswith("<svg")
     monkeypatch.setattr(launch, "python_with_gtk", lambda: None)
     assert cli.main(["app"]) == cli.TALK_SETUP and "libadwaita" in capsys.readouterr().err
@@ -631,7 +631,7 @@ def test_a_request_can_be_stopped_from_the_window_also_while_somebody_speaks(tal
     assert all(p["said"] for p in page)
 
 
-def test_the_window_runs_in_a_python_without_freefall():
+def test_the_window_runs_in_a_python_without_hyprfall():
     python = launch.python_with_gtk()
     if python is None:
         pytest.skip("no GTK 4 and libadwaita here")

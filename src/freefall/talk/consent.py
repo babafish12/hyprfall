@@ -1,4 +1,4 @@
-"""When freefall asks before a step, and when their own words were the yes.
+"""When hyprfall asks before a step, and when their own words were the yes.
 
 The safety gate says which steps are worth a question. Whoever says "log in
 there" has answered it already, so such a step just runs. A step nobody asked

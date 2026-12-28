@@ -1,4 +1,4 @@
-"""`freefall talk`, the demo: what it shows and for how long, that it ends when
+"""`hyprfall talk`, the demo: what it shows and for how long, that it ends when
 nobody wants it any more, and that it leaves nothing behind."""
 
 from __future__ import annotations

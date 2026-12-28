@@ -2,7 +2,7 @@
 ONNX Runtime on the CPU through onnx-asr.
 
 Specs: `parakeet:v3`, `canary:180m-flash`, `whisper:small`, `whisper:turbo`.
-A model is fetched once with `freefall speech-model install <spec>`, pinned to
+A model is fetched once with `hyprfall speech-model install <spec>`, pinned to
 one revision and checked against the hashes below. After that nothing leaves
 the machine to transcribe.
 
@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 import httpx
+
+from .. import names
 
 RATE = 16_000
 THREADS = 3  # a fourth is not faster for Parakeet, and costs a fifth more processor time
@@ -193,7 +195,7 @@ def models_root() -> Path:
         return Path(root).expanduser()
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/Freefall/models"
-    return Path.home() / ".freefall/models"
+    return names.data_dir() / "models"
 
 
 def model_dir(spec: str) -> Path:
@@ -223,7 +225,7 @@ def runtime_available() -> bool:
 
 def problem(spec: str) -> str | None:
     """Why this model cannot run now and what to do about it, or None."""
-    fix = f"Download it in Settings > Voice, or run: freefall speech-model install {spec}"
+    fix = f"Download it in Settings > Voice, or run: {names.COMMAND} speech-model install {spec}"
     if not python_supported():
         return UNSUPPORTED
     if not runtime_available():

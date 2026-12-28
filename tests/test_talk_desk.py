@@ -1,4 +1,4 @@
-"""`freefall talk` and their desktop: which window they mean, what happens to
+"""`hyprfall talk` and their desktop: which window they mean, what happens to
 it, and what takes their own word."""
 
 from __future__ import annotations
@@ -273,13 +273,13 @@ def test_an_app_that_asks_first_stays_and_that_is_told(desktop):
     assert 'Visual Studio Code "main.py" on workspace 1 is still open' in done.problem and done.what == ""
 
 
-def test_freefall_closes_neither_itself_nor_its_window_by_a_loose_name(desktop):
-    there = desktop(window("kitty", pid=os.getppid()), window("ai.freefall.Talk", "Freefall", ws=2))
-    assert "freefall itself" in run("close").problem
+def test_hyprfall_closes_neither_itself_nor_its_window_by_a_loose_name(desktop):
+    there = desktop(window("kitty", pid=os.getppid()), window("io.github.babafish12.Hyprfall", "Hyprfall", ws=2))
+    assert "hyprfall itself" in run("close").problem
     for name in ("Talk", "Terminal", "ai", "Frefall"):
         assert run(f'close "{name}"').problem
     assert len(there.windows) == 2
-    assert run('close "Freefall"').what == "closed Talk"
+    assert run('close "Hyprfall"').what == "closed Hyprfall"
 
 
 def test_a_tab_is_no_window(desktop):

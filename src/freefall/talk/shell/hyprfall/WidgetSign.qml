@@ -3,8 +3,8 @@ import QtQuick.Shapes
 import qs.Common
 import qs.DCommon.Widgets
 
-// The picture for a mood: an icon, freefall's own arrow, a turning wheel, or
-// strokes that rise with the voice and walk while freefall works out what was
+// The picture for a mood: an icon, hyprfall's own mark, a turning wheel, or
+// strokes that rise with the voice and walk while hyprfall works out what was
 // said.
 Item {
     id: root
@@ -18,7 +18,7 @@ Item {
     readonly property string shows: {
         switch (bar.mood) {
         case "off":
-            return "arrow";
+            return "mark";
         case "starting":
         case "working":
             return "wheel";
@@ -71,7 +71,7 @@ Item {
 
     DIcon {
         anchors.centerIn: parent
-        visible: !arrow.visible && !row.visible && !wheel.visible
+        visible: !mark.visible && !row.visible && !wheel.visible
         name: visible ? root.shows : ""
         size: root.size
         color: root.color
@@ -79,19 +79,19 @@ Item {
     }
 
     Shape {
-        id: arrow
+        id: mark
         anchors.centerIn: parent
         width: root.size
         height: root.size
-        visible: root.shows === "arrow"
+        visible: root.shows === "mark"
         preferredRendererType: Shape.CurveRenderer
 
         ShapePath {
             strokeWidth: -1
             fillColor: root.color
-            scale: Qt.size(root.size / 160, root.size / 160)
+            scale: Qt.size(root.size / 64, root.size / 64)
             PathSvg {
-                path: "M80 4 L128 92 L92 84 L80 156 L68 84 L32 92 Z"
+                path: "M8 2L22 8V21L42 29V16L56 22V48L49 62L42 48V41L22 33V46L8 40Z"
             }
         }
     }
@@ -155,7 +155,7 @@ Item {
     }
 
     // In steps, because an animation would redraw the whole bar at the full
-    // refresh rate for as long as freefall works.
+    // refresh rate for as long as hyprfall works.
     Timer {
         running: root.moving && (wheel.visible || root.shows === "steps")
         interval: wheel.visible ? 100 : 120

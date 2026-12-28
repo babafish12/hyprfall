@@ -1,4 +1,4 @@
-"""`freefall talk`, what somebody says while a request runs: that it stops, that
+"""`hyprfall talk`, what somebody says while a request runs: that it stops, that
 something is not right, or nothing that matters."""
 
 from __future__ import annotations
@@ -335,7 +335,7 @@ def test_a_long_one_and_a_friendly_one_are_just_talk(said):
         Stimmt.
         Danke schön.
         Vielen Dank.
-        Ja, danke, Freefall.
+        Ja, danke, Hyprfall.
         Haha.
         Nice.
         That's great.

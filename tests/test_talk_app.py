@@ -1,4 +1,4 @@
-"""`freefall talk`, the service: from what is said or pressed to what runs, and
+"""`hyprfall talk`, the service: from what is said or pressed to what runs, and
 back to the user."""
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def test_a_key_the_user_has_bound_is_left_alone(compositor):
 
 def test_the_key_is_bound_again_after_a_reload_and_gone_at_the_end(compositor):
     async def go():
-        lines = ["workspace>>2", "custom>>other", "custom>>freefall-talk", "configreloaded>>", "custom>>freefall-talk"]
+        lines = ["workspace>>2", "custom>>other", "custom>>hyprfall-talk", "configreloaded>>", "custom>>hyprfall-talk"]
 
         async def events(reader, writer):
             for line in lines:
@@ -130,7 +130,7 @@ def test_the_key_is_back_after_hyprland_was_too_busy_to_answer(compositor, servi
         await until(lambda: "timed out" in " ".join(s.talk.state()["problems"]))
         assert s.talk.state()["phase"] == "problem"
         await until(lambda: compositor["binds"] and not s.talk.problems)
-        writers[-1].write(b"custom>>freefall-talk\n")
+        writers[-1].write(b"custom>>hyprfall-talk\n")
         await until(lambda: presses)
         s.talk._end("key")
         await until(lambda: not compositor["binds"])
@@ -205,7 +205,7 @@ class Screen:
 
 
 class Capture:
-    """The screen changes with everything that is done. `notes`: freefall's
+    """The screen changes with everything that is done. `notes`: hyprfall's
     own note at every picture."""
 
     def __init__(self, screen, did):
@@ -286,7 +286,7 @@ class Service:
         """Words, and pauses in ms."""
         await hear(self.talk._from_stream, *(silence(p) if isinstance(p, int) else self.voice.say(p) for p in parts))
 
-    async def begin(self, words="Freefall öffne Moodle"):
+    async def begin(self, words="Hyprfall öffne Moodle"):
         """A request that has begun to work, long enough ago for more words to need the name."""
         await self.hear(300, words, 900)
         await until(lambda: self.clicks)
@@ -352,20 +352,20 @@ def test_a_request_after_the_name_is_done_and_answered(service):
     s = service(['done "Moodle ist offen."'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await s.over()
 
     asyncio.run(go())
     assert "The person says: 'öffne Moodle'" in s.sent[0] and "did not say your name" not in s.sent[0]
     assert s.screen.messages == [("Moodle ist offen.", False)] and s.talk.ear.is_open
-    assert set(s.capture.notes) == {None}, "freefall's own notes are not in the picture"
+    assert set(s.capture.notes) == {None}, "hyprfall's own notes are not in the picture"
 
 
 def test_claude_hears_it_in_the_pause_but_nothing_runs_before_it_is_certain(service):
     s = service(["click 10 10 | A", 'done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 300)
+        await s.hear(300, "Hyprfall öffne Moodle", 300)
         await until(lambda: s.sent)
         await asyncio.sleep(0.05)
         assert not s.clicks and s.talk.state()["phase"] == "listening"
@@ -380,7 +380,7 @@ def test_who_goes_on_after_a_pause_gets_all_of_it_done(service):
     s = service(["click 10 10 | A", 'done "offen"'], ["click 20 20 | B", 'done "angemeldet"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 300)
+        await s.hear(300, "Hyprfall öffne Moodle", 300)
         await until(lambda: s.sent)
         await s.hear("und logge dich ein", 900)
         await s.over()
@@ -396,7 +396,7 @@ def test_a_follow_up_needs_no_name_and_goes_on_in_the_same_conversation(service)
     s = service(['done "Moodle ist offen."'], ['done "Physik ist offen."'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await s.over()
         await s.hear("und jetzt Physik", 900)
         await s.over()
@@ -406,11 +406,11 @@ def test_a_follow_up_needs_no_name_and_goes_on_in_the_same_conversation(service)
     assert len(s.claudes) == 1 and [h["text"] for h in s.talk.history] == ["Physik ist offen.", "Moodle ist offen."]
 
 
-def test_talk_that_was_not_for_freefall_leaves_no_trace(service):
+def test_talk_that_was_not_for_hyprfall_leaves_no_trace(service):
     s = service(['done "ok"'], ["ignore"])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await s.over()
         await s.hear("hast du Hunger", 900)
         await s.over()
@@ -423,7 +423,7 @@ def test_more_said_while_it_works_belongs_to_it(service):
     s = service(["click 10 10 | A", 60.0, "click 11 11 | old"], ["click 20 20 | Physik", 'done "beides"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await until(lambda: s.clicks)
         await s.hear("und dann noch Physik", 900)
         await s.over()
@@ -438,7 +438,7 @@ def test_everything_waits_while_somebody_speaks(service):
     s = service([ready, "click 10 10 | A", 'done "ok"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await until(lambda: s.sent)
         await s.hear("und")  # they begin
         ready.set()
@@ -455,7 +455,7 @@ def test_stop_needs_no_name(service):
     s = service([60.0, "click 1 1 | A"])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await until(lambda: s.sent)
         s.talk.ear.close()
         await s.hear("stopp", 600)
@@ -478,7 +478,7 @@ def test_what_is_said_in_the_moment_it_ends_is_the_next_request(service):
     s.talk._do = ends
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await until(lambda: len(s.talk.history) == 2)
 
     asyncio.run(go())
@@ -489,12 +489,12 @@ def test_a_draft_ends_with_the_microphone(service):
     s = service(["click 10 10 | A", 'done "ok"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 300)
+        await s.hear(300, "Hyprfall öffne Moodle", 300)
         await until(lambda: s.sent)
         s.talk._mic_is("muted", "Mic")
         await s.over()
         s.talk._mic_is("on", "Mic")
-        await s.hear(300, "Freefall öffne Physik", 900)
+        await s.hear(300, "Hyprfall öffne Physik", 900)
         await s.over()
 
     asyncio.run(go())
@@ -506,7 +506,7 @@ def test_only_the_name_asks_what_they_want(service):
     s = service(['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall", 900)
+        await s.hear(300, "Hyprfall", 900)
         await until(lambda: s.screen.up == "Ich höre zu …")
         assert s.talk._job is None
         await s.hear("öffne Moodle", 900)
@@ -519,14 +519,14 @@ def test_only_the_name_asks_what_they_want(service):
 def test_nothing_is_heard_behind_the_lock_screen(service, monkeypatch):
     s = service()
     monkeypatch.setattr(hypr, "locked", lambda: True)
-    asyncio.run(s.hear(300, "Freefall öffne Moodle", 900))
+    asyncio.run(s.hear(300, "Hyprfall öffne Moodle", 900))
     assert s.talk._job is None and not s.sent
 
 
 # --- said while it works
 
 
-@pytest.mark.parametrize("said", ["nein lieber Physik", "und dann noch Physik", "Freefall dann noch Physik"])
+@pytest.mark.parametrize("said", ["nein lieber Physik", "und dann noch Physik", "Hyprfall dann noch Physik"])
 def test_what_is_said_long_after_a_request_began_still_reaches_it(service, said):
     s = service(["click 10 10 | A", 60.0, "click 11 11 | old"], ["heard", "click 20 20 | Physik", 'done "ok"'])
 
@@ -536,7 +536,7 @@ def test_what_is_said_long_after_a_request_began_still_reaches_it(service, said)
         await s.over()
 
     asyncio.run(go())
-    assert f"{said.removeprefix('Freefall ')!r}" in s.sent[1] and s.clicks == [(10, 10), (20, 20)]
+    assert f"{said.removeprefix('Hyprfall ')!r}" in s.sent[1] and s.clicks == [(10, 10), (20, 20)]
     assert len(s.sent) == 2 and len(s.talk.history) == 1
 
 
@@ -573,7 +573,7 @@ def test_nothing_more_is_clicked_while_they_correct_it(service):
     assert "'nein lieber Physik'" in s.sent[1] and s.clicks == [(10, 10), (20, 20)]
 
 
-@pytest.mark.parametrize("said, stops", [("brich ab", True), ("Freefall vergiss es", True), ("vergiss es", False)])
+@pytest.mark.parametrize("said, stops", [("brich ab", True), ("Hyprfall vergiss es", True), ("vergiss es", False)])
 def test_it_stops_when_that_is_all_they_can_mean(service, said, stops):
     s = service(["click 10 10 | A", 60.0], ['done "ok"'])
 
@@ -586,7 +586,7 @@ def test_it_stops_when_that_is_all_they_can_mean(service, said, stops):
     assert (len(s.sent) == 1 and not s.talk.history[0]["ok"]) is stops
 
 
-@pytest.mark.parametrize("said, forgets", [("Freefall vergiss alles", True), ("vergiss alles", False)])
+@pytest.mark.parametrize("said, forgets", [("Hyprfall vergiss alles", True), ("vergiss alles", False)])
 def test_everything_is_forgotten_only_if_that_was_surely_meant(service, said, forgets):
     s = service(["click 10 10 | A", 60.0], ["heard", 'done "ok"'])
 
@@ -661,7 +661,7 @@ def test_a_request_without_the_name_hears_more_once_claude_has_taken_it(service)
     s = service(["click 10 10 | A", 'done "ok"'], [0.1, "click 20 20 | B", 60.0], ["heard", 'done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await s.over()
         await s.hear("und jetzt Physik", 900)  # in the time after the answer
         await until(lambda: len(s.sent) == 2)
@@ -705,7 +705,7 @@ def test_who_says_the_name_holds_it_up_as_long_as_they_speak(service, pause):
 
     async def go():
         await s.begin()
-        await s.hear("Freefall nein das habe ich", *pause, "dir doch schon oft")
+        await s.hear("Hyprfall nein das habe ich", *pause, "dir doch schon oft")
         s.talk._long_enough()
         assert s.talk._job.held
         await s.hear("gesagt", 900)
@@ -741,7 +741,7 @@ def test_a_request_that_is_still_being_said_waits_as_long_as_it_takes(service, m
     s = service(['done "ok"'], ["click 10 10 | A", 'done "ok"'], ["click 20 20 | B", 'done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall hallo du", 900)
+        await s.hear(300, "Hyprfall hallo du", 900)
         await s.over()
         await s.hear("öffne Moodle", 300)  # without the name, in the time after the answer
         await until(lambda: len(s.sent) == 2)
@@ -756,9 +756,9 @@ def test_a_request_that_is_still_being_said_waits_as_long_as_it_takes(service, m
 
 @pytest.mark.parametrize(
     "said, open_for_more",
-    [("und dann noch Physik", False), ("nein lieber Physik", False), ("Freefall dann noch Physik", True)],
+    [("und dann noch Physik", False), ("nein lieber Physik", False), ("Hyprfall dann noch Physik", True)],
 )
-def test_only_words_for_freefall_keep_it_all_ears(service, said, open_for_more):
+def test_only_words_for_hyprfall_keep_it_all_ears(service, said, open_for_more):
     s = service(["click 10 10 | A", 60.0], [60.0])
 
     async def go():
@@ -779,7 +779,7 @@ def test_one_esc_stops_what_only_their_voice_holds_up(service, by, stops):
     async def go():
         Watcher(s.talk)
         if by == "first words":
-            await s.hear(300, "Freefall öffne Moodle", 300)
+            await s.hear(300, "Hyprfall öffne Moodle", 300)
             await until(lambda: s.talk._job is not None and s.talk._job.run is not None)
         else:
             await s.begin()
@@ -843,9 +843,9 @@ def test_a_call_to_wait_begins_nothing_when_nothing_runs(service):
     s = service(['done "Welches?"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall warte mal kurz", 900)
+        await s.hear(300, "Hyprfall warte mal kurz", 900)
         assert s.talk._job is None and not s.sent and s.talk.ear.is_open
-        await s.hear("Freefall öffne Moodle", 900)
+        await s.hear("Hyprfall öffne Moodle", 900)
         await s.over()
         await s.hear("einen Moment", 900)
         assert s.talk._job is None and len(s.sent) == 1 and s.talk.ear.is_open
@@ -950,7 +950,7 @@ def test_who_begins_to_practise_the_name_in_the_middle_of_a_sentence_leaves_noth
 # --- people who talk to each other
 
 
-def test_talk_that_was_not_for_freefall_twice_does_not_cut_the_work_short_again(service):
+def test_talk_that_was_not_for_hyprfall_twice_does_not_cut_the_work_short_again(service):
     s = service(
         ["click 10 10 | A", 60.0],
         ["click 20 20 | B", 60.0],
@@ -1012,11 +1012,11 @@ def test_the_name_in_the_middle_of_a_sentence_counts_among_people_too(service):
 
     async def go():
         await s.begin()
-        s.talk._aside("das linke Freefall bitte", True)
+        s.talk._aside("das linke Hyprfall bitte", True)
         await s.over()  # nobody has to wait for the next picture
 
     asyncio.run(go())
-    assert "'das linke Freefall bitte'" in s.sent[1]
+    assert "'das linke Hyprfall bitte'" in s.sent[1]
 
 
 def test_what_people_say_to_each_other_never_begins_a_request(service, capsys):
@@ -1061,7 +1061,7 @@ def test_who_closes_a_request_while_they_say_the_next_one_is_still_being_heard(s
 
     async def go():
         await s.begin()
-        await s.hear("Freefall dann", 270)
+        await s.hear("Hyprfall dann", 270)
         await s.talk.stop(app.OVER)
         assert s.talk._job is None and s.talk.indicator() == "listening"
         await s.hear("Physik", 900)
@@ -1076,8 +1076,8 @@ def test_who_closes_a_request_while_they_say_the_next_one_is_still_being_heard(s
     [
         ("ach und dann noch", "Physik", False),
         ("nein nein", "das ist falsch", False),
-        ("nein nein", "Freefall lieber Physik", True),
-        ("ach und dann noch", "Freefall Physik", True),
+        ("nein nein", "Hyprfall lieber Physik", True),
+        ("ach und dann noch", "Hyprfall Physik", True),
     ],
 )
 def test_who_stops_it_does_not_begin_another_with_what_they_were_saying(service, said, more, begins):
@@ -1185,7 +1185,7 @@ def test_a_no_counts_without_the_name_and_a_yes_does_not():
 @pytest.mark.parametrize(
     "said, counts", [("kein Problem bis später", False), ("Nein, nicht!", True), ("lass das", True)]
 )
-def test_what_was_not_for_freefall_is_a_no_only_if_it_is_nothing_else(said, counts):
+def test_what_was_not_for_hyprfall_is_a_no_only_if_it_is_nothing_else(said, counts):
     job = app.Job("schalte den Computer aus")
     job.add(said, unsure=True)
     assert job.named == "schalte den Computer aus\nnicht"  # nobody knows yet
@@ -1290,7 +1290,7 @@ def test_each_of_the_words_left_over_is_as_surely_meant_as_it_was(service, said)
     assert second in "".join(s.sent[2:]) and began[0].named == "dann Physik"
 
 
-def test_words_with_the_name_count_even_if_those_before_them_were_not_for_freefall(service):
+def test_words_with_the_name_count_even_if_those_before_them_were_not_for_hyprfall(service):
     s = service(["click 10 10 | A", 60.0], [agent.AgentError("overloaded")], ["ignore"], ['done "ok"'])
 
     async def go():
@@ -1326,7 +1326,7 @@ def test_who_ends_a_request_does_not_want_the_rest_of_it_either(service, capsys,
 
 @pytest.mark.parametrize(
     "said, unsure, goes_on",
-    [("mit viel Käse", True, False), ("mit viel Käse Freefall", True, True), ("dann Physik", False, True)],
+    [("mit viel Käse", True, False), ("mit viel Käse Hyprfall", True, True), ("dann Physik", False, True)],
 )
 def test_who_gets_nowhere_with_words_left_over_begins_no_further_one(service, capsys, said, unsure, goes_on):
     """With a film running that would never end."""
@@ -1418,7 +1418,7 @@ def test_how_it_went_is_shown_once_it_turns_out_that_nobody_wanted_anything(serv
 # --- they see that they were heard
 
 
-@pytest.mark.parametrize("said", ["und dann noch Physik", "nein lieber Physik", "Freefall dann noch Physik"])
+@pytest.mark.parametrize("said", ["und dann noch Physik", "nein lieber Physik", "Hyprfall dann noch Physik"])
 def test_the_bar_shows_that_they_are_heard_and_that_it_has_arrived(service, monkeypatch, said):
     monkeypatch.setattr(app, "HEARD_S", 0.05)
     s = service(["click 10 10 | A", 60.0], ["heard", 0.3, 'done "ok"'])
@@ -1545,7 +1545,7 @@ def test_the_bar_knows_that_something_runs_whatever_else_it_shows(service):
 
     async def go():
         assert not s.talk.brief()["busy"]
-        await s.hear(300, "Freefall öffne Moodle", 300)
+        await s.hear(300, "Hyprfall öffne Moodle", 300)
         await until(lambda: s.sent)
         assert not s.talk.brief()["busy"]  # they are still saying it
         await s.hear(600)
@@ -1632,7 +1632,7 @@ def test_a_question_is_answered_by_voice_window_or_dialog(service, how, clicked)
     s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "nicht bezahlt"'])
 
     async def go():
-        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await s.hear(300, "Hyprfall mach weiter mit der Bestellung", 900)
         await until(lambda: s.talk._question)
         state = s.talk.state()
         assert state["phase"] == "asking" and state["question"] == "„Jetzt bezahlen“ anklicken?"
@@ -1648,7 +1648,7 @@ def test_agreement_that_is_no_plain_yes_is_for_claude_to_weigh(service):
     s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await s.hear(300, "Hyprfall mach weiter mit der Bestellung", 900)
         await until(lambda: s.talk._question is not None)
         await s.hear("passt so", 900)
         await s.over()
@@ -1662,7 +1662,7 @@ def test_a_stop_in_the_answer_ends_all_of_it_and_a_no_only_the_step(service, sai
     s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "dann nicht"'])
 
     async def go():
-        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await s.hear(300, "Hyprfall mach weiter mit der Bestellung", 900)
         await until(lambda: s.talk._question is not None)
         await s.hear(said, 900)
         await s.over()
@@ -1686,7 +1686,7 @@ def test_a_wish_behind_the_answer_is_heard_too(service, said, clicked, told):
     s = service(["click 10 10 | Jetzt bezahlen", "click 20 20 | A", "look"], ["heard", 'done "ok"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await s.hear(300, "Hyprfall mach weiter mit der Bestellung", 900)
         await until(lambda: s.talk._question is not None)
         await s.hear(said, 900)
         await s.over()
@@ -1716,7 +1716,7 @@ def test_what_they_asked_for_is_no_question(service):
     s = service(["click 10 10 | Log in", 'done "angemeldet"'])
 
     async def go():
-        await s.hear(300, "Freefall logge dich ein", 900)
+        await s.hear(300, "Hyprfall logge dich ein", 900)
         await s.over()
 
     asyncio.run(go())
@@ -1822,13 +1822,13 @@ def test_a_plain_request_needs_no_claude_but_it_hears_of_it(service):
     s = service(['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall scroll runter", 420)
+        await s.hear(300, "Hyprfall scroll runter", 420)
         await s.over()
         assert not s.sent and [e[0] for e in s.did[:-1]] and s.talk.history[0]["ok"]
         await s.write("was steht da")
 
     asyncio.run(go())
-    assert "They said 'scroll runter' since, and freefall did it at once" in s.sent[0]
+    assert "They said 'scroll runter' since, and hyprfall did it at once" in s.sent[0]
     s = service(['done "ok"'], talk_quick=False)
     asyncio.run(s.talk.once("scroll runter"))
     assert "'scroll runter'" in s.sent[0]
@@ -1960,7 +1960,7 @@ def test_the_log_never_has_the_words(service, capsys):
     s = service(['done "Geheime Antwort"'])
 
     async def go():
-        await s.hear(300, "Freefall öffne Moodle", 900)
+        await s.hear(300, "Hyprfall öffne Moodle", 900)
         await s.over()
 
     asyncio.run(go())
@@ -2026,7 +2026,7 @@ def test_an_answer_stands_on_the_screen_until_something_else_is_asked(service):
         ((), "klick auf A"),
         (("und dann", 270), "noch Physik"),
         (("nein dann", 270), "noch Physik"),
-        (("Freefall",), "scroll runter"),
+        (("Hyprfall",), "scroll runter"),
     ],
 )
 def test_what_they_cannot_have_read_yet_goes_by_itself(service, answer, before, after):
@@ -2183,7 +2183,7 @@ def test_the_bar_hears_of_every_change_at_once_and_takes_the_notes_place(service
         writer.write(b'{"do":"watch","brief":true,"id":1}\n')
         first = json.loads(await reader.readline())
         assert first["answer"] == 1 and first["state"]["indicator"] == "ready"
-        await s.hear(300, "Freefall mach das", 900)
+        await s.hear(300, "Hyprfall mach das", 900)
         await s.over()
         seen = []
         while not seen or seen[-1][:2] != ("ready", True):
@@ -2287,7 +2287,7 @@ def test_a_yes_with_a_but_is_no_yes(service, said, does):
     s = service(["click 10 10 | Jetzt bezahlen", 'done "ok"'], ['done "ok"'], ['done "ok"'])
 
     async def go():
-        await s.hear(300, "Freefall mach weiter mit der Bestellung", 900)
+        await s.hear(300, "Hyprfall mach weiter mit der Bestellung", 900)
         await until(lambda: s.talk._question is not None)
         await s.hear(said, 900)
         await s.over()

@@ -1,4 +1,4 @@
-"""The window of `freefall talk`: what it is doing, and every setting.
+"""The window of `hyprfall talk`: what it is doing, and every setting.
 
 Runs in the system's Python, on its own (launch.py): only GTK 4, libadwaita
 and the standard library here. It holds nothing itself. The running service
@@ -22,8 +22,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 HERE = Path(__file__).parent
-SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "freefall" / "talk.sock"
-SERVICE = "freefall-talk"
+SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "hyprfall" / "talk.sock"
+SERVICE = "hyprfall-talk"
 PAGES = (
     ("status", "user-home-symbolic"),
     ("voice", "audio-input-microphone-symbolic"),
@@ -51,7 +51,7 @@ textview.about { background: transparent; padding: 10px; }
 
 
 def _texts():
-    spec = importlib.util.spec_from_file_location("freefall_texts", HERE / "texts.py")
+    spec = importlib.util.spec_from_file_location("hyprfall_texts", HERE / "texts.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -793,6 +793,6 @@ class App(Adw.Application):
 
 
 if __name__ == "__main__":
-    name = sys.argv[1] if len(sys.argv) > 1 else "ai.freefall.Talk"
+    name = sys.argv[1] if len(sys.argv) > 1 else "io.github.babafish12.Hyprfall"
     GLib.set_prgname(name)
     sys.exit(App(application_id=name).run(None))
