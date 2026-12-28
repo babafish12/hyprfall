@@ -1,0 +1,31 @@
+{
+  "currentThemeName": "blue",
+  "clockFormat": "24h",
+  "fontScale": 1.1,
+  "showDock": false,
+  "dockConfigs": [{ "id": "dock", "name": "Dock", "enabled": false, "screenPreferences": ["all"] }],
+  "configVersion": 52,
+  "barConfigs": [
+    {
+      "id": "default",
+      "name": "Main Bar",
+      "enabled": true,
+      "position": 0,
+      "screenPreferences": ["all"],
+      "showOnLastDisplay": true,
+      "leftWidgets": [{ "id": "workspaceSwitcher", "enabled": true }],
+      "centerWidgets": [],
+      "rightWidgets": [],
+      "spacing": 4,
+      "innerPadding": 6,
+      "bottomGap": 0,
+      "transparency": 1,
+      "widgetTransparency": 1,
+      "squareCorners": false,
+      "noBackground": false,
+      "visible": true,
+      "fontScale": 1.1,
+      "popupGapsAuto": true
+    }
+  ]
+}
