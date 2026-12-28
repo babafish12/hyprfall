@@ -49,7 +49,7 @@ _runner: asyncio.Runner | None = None
 @pytest.fixture(autouse=True)
 def _one_loop_per_test():
     """Every run() in a test shares one event loop. Each loop opens a socket
-    pair, two loopback TCP ports on Windows (tests/loopback_pairs.py), and an
+    pair, and an
     asyncio.run per call made about 18,000 of them in this file alone."""
     global _runner
     with asyncio.Runner() as _runner:

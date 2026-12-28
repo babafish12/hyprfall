@@ -1,3 +1,3 @@
-"""Freefall: open-source, model-agnostic voice-and-screen computer-use agent for macOS and Windows."""
+"""Hyprfall: voice control for Hyprland, built on Freefall."""
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"

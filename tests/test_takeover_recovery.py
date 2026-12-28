@@ -14,7 +14,7 @@ Offline: scripted planner, fake decider, synthetic frames, dry-run backend.
 import asyncio
 
 from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
+from freefall.act.dry_run import DryRunBackend
 from freefall.brain import Brain, BrainConfig
 from freefall.capture.ring import FrameRing
 from freefall.clock import SessionClock

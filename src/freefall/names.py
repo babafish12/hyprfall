@@ -1,9 +1,8 @@
 """What this version is called, in one place, and the way over from its old name.
 
-Hyprfall grew out of Freefall (github.com/walidboulanouar/freefall). On Linux
-its command, folders and service have its own name. The Python package is still
-`freefall`, and so is everything on macOS and Windows: that is the original's
-code, and it stays easy to compare with and to update from.
+Hyprfall grew out of Freefall (github.com/walidboulanouar/freefall). Its
+command, folders and service have its own name. The Python package is still
+`freefall`, so the shared code stays easy to compare with the original.
 """
 
 from __future__ import annotations

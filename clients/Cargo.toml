@@ -1,15 +1,15 @@
-# Freefall Windows and Linux clients (Rust). The macOS client is Swift (app/,
-# later clients/macos/). Build and test from the repo root with `make test-clients`.
+# Freefall's own Linux client (Rust), which `hyprfall talk` does not use.
+# Build and test from the repo root with `make test-clients`.
 # The Rust brain is rebuilt here one part at a time (clients/brain/).
 #
 # Dependencies are pinned exactly here (`=x.y.z`) and every transitive one is
 # fixed with its checksum in Cargo.lock. Build with `--locked`.
 [workspace]
 resolver = "3"
-members = ["protocol", "core", "windows", "linux", "brain/pycompat", "brain/gate", "brain/lines"]
+members = ["protocol", "core", "linux", "brain/pycompat", "brain/gate", "brain/lines"]
 
 [workspace.package]
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"

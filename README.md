@@ -11,7 +11,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Licence: MIT"></a>
   <img src="https://img.shields.io/badge/Hyprland-0.57-17181c" alt="Tested with Hyprland 0.57">
-  <img src="https://img.shields.io/badge/version-0.8.1-ffc83d" alt="Version 0.8.1">
+  <img src="https://img.shields.io/badge/version-0.8.2-ffc83d" alt="Version 0.8.2">
 </p>
 
 <p align="center">
@@ -68,7 +68,7 @@ Freefall 0.3.2 is an app for the Mac, with previews for Windows and for Linux un
 | Waiting for slow things | Up to 15 minutes in one request |
 | A window with all settings | `hyprfall app`, in English and German |
 
-**From Freefall come** the command language, the core of the safety gate, the on-device speech models and the code for other models and systems. The Mac app, the Windows client, `hyprfall run`, `serve` and `mcp` are still in this repository, nearly as they were in 0.3.2. They are not developed or tested further here: for those, use [Freefall itself](https://github.com/walidboulanouar/freefall), and its [README for 0.3.2](https://github.com/walidboulanouar/freefall/blob/v0.3.2/README.md) for the sections that messages of these commands mention.
+**From Freefall come** the command language, the core of the safety gate, the on-device speech models and the code for other models. **Hyprfall is for Linux only.** On a Mac or on Windows, use [Freefall itself](https://github.com/walidboulanouar/freefall): its apps for those are not in this repository. `hyprfall run`, `serve` and `mcp` are still here, nearly as they were in 0.3.2, but not developed further; Freefall's [README for 0.3.2](https://github.com/walidboulanouar/freefall/blob/v0.3.2/README.md) explains them.
 
 **Why the code still says `freefall`:** the Python package keeps its name, so that changes from Freefall can be taken over without rewriting every import. The old command `freefall` also still works.
 
@@ -334,6 +334,13 @@ It needs `bwrap`, `kwin_wayland`, `wf-recorder`, `ffmpeg`, `magick` and DMS. The
 
 ## Changelog
 
+**28 Dec 2026: 0.8.2**
+
+- Changed: this repository is for Linux only. The Mac app, the Windows client, their installers, build scripts, tests and dependencies are gone. For those systems there is [Freefall](https://github.com/walidboulanouar/freefall).
+- Changed: `hyprfall doctor` checks this desktop: Hyprland, screenshots, and whether pressing Esc twice can stop everything.
+- Removed: `hyprfall bench live`, which needed the Mac app.
+- Nothing changes in `hyprfall talk`, the app, the bar or the safety rules.
+
 **28 Dec 2026: 0.8.1**
 
 - New: deleting a home folder, a system folder or the whole disk is refused in every ordinary spelling, such as `rm -r -f ~` or `find ~ -delete`, and not only as `rm -rf`. No setting turns that off.
@@ -408,7 +415,7 @@ It needs `bwrap`, `kwin_wayland`, `wf-recorder`, `ffmpeg`, `magick` and DMS. The
 - New: the user's own mouse and keyboard stop the agent on Linux too.
 - New settings: `talk_hotkey`, `talk_model`, `talk_effort`.
 
-Before that: the [release notes of Freefall](docs/freefall-release-notes).
+Before that: the [releases of Freefall](https://github.com/walidboulanouar/freefall/releases).
 
 </details>
 

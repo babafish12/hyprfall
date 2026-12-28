@@ -29,7 +29,6 @@ def files(monkeypatch, tmp_path):
     monkeypatch.setitem(
         local_speech.MODELS, SPEC, local_speech.LocalModel("tiny", "org/tiny", "abc123", files, "whisper", "int8")
     )
-    monkeypatch.setattr(local_speech, "other_copies", lambda: [])
     monkeypatch.setenv("FREEFALL_MODELS_DIR", str(tmp_path / "models"))
     return data
 
@@ -184,7 +183,7 @@ def test_without_the_extra_install_says_so_and_installs_nothing(files, no_extra,
     monkeypatch.setattr(local_speech, "install", lambda *a: pytest.fail("downloaded a model that cannot run"))
     assert main(["speech-model", "install", SPEC]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("error On-device speech is not part of this brain") and "make app" in out
+    assert out.startswith("error On-device speech is not installed") and "README" in out
 
 
 def test_nothing_installs_python_packages_at_runtime():
@@ -231,7 +230,7 @@ def test_no_brain_code_runs_an_installer():
 
 
 def test_a_missing_extra_is_explained(files, no_extra, capsys):
-    with pytest.raises(local_speech.LocalSpeechError, match="not part of this brain .the local-stt extra."):
+    with pytest.raises(local_speech.LocalSpeechError, match="not installed .the local-stt extra."):
         local_speech._run(SPEC, b"")
     assert main(["run", "--voice-file", "x.wav", "--stt", SPEC, "--provider", "fake:demo"]) == 2
 

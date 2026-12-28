@@ -120,7 +120,7 @@ _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
 
 
 def quote(text: str) -> str:
-    """Double-quoted, with the escapes `_unquote` (and the Swift parser) read."""
+    """Double-quoted, with the escapes `_unquote` read."""
     s = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
     return f'"{s}"'
 

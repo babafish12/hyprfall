@@ -7,10 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from freefall import platforms
-from freefall.act import keys, windows
+from freefall.act import keys
 from freefall.act.events import HeldState, plan_events
 from freefall.brain import prompt
-from freefall.capture import backends
 from freefall.commands import parse_line, quote
 from freefall.decide.fake import FakeDecider
 from freefall.safety import gate
@@ -20,7 +19,7 @@ from freefall.safety import gate
 def windows_platform(monkeypatch):
     # A brain running on Windows with a client that names no platform: the
     # gate and the prompt fall back to the brain's own OS (platforms.py).
-    for module in (keys, platforms, backends):
+    for module in (keys, platforms):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
 
 
@@ -300,9 +299,9 @@ def test_ordinary_text_with_variables_and_separators_is_not_hard_denied(text):
 
 
 def test_windows_delete_and_backspace_are_distinct():
-    for key, vk in [("delete", 0x2E), ("backspace", 0x08)]:
+    for key, name in [("delete", "forwarddelete"), ("backspace", "delete")]:
         events = plan_events(parse_line(f"press {key}"), None, HeldState())
-        assert [windows.VK_NAMES[e.key] for e in events] == [vk, vk]
+        assert [e.key for e in events] == [name, name]
 
 
 def test_windows_prompt_preserves_coordinate_space_and_pointer():
@@ -320,55 +319,3 @@ def test_windows_prompt_teaches_paths_that_type_as_written():
     example = re.search(r'type "C:[^"]*"', text)
     assert example, "the Windows prompt shows how to type a path"
     assert parse_line(example.group(0)).args["text"] == r"C:\Temp\new.txt"
-
-
-def test_windows_capture_never_silently_ignores_exclusions():
-    with pytest.raises(backends.CaptureError, match="exclude-app"):
-        backends.make_backend("auto", ["secret"])
-
-
-def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
-    from contextlib import nullcontext
-
-    import mss
-    from freefall import cli
-    from freefall.act import backend
-    from freefall.capture import displays
-    from freefall.types import DisplayGeometry
-
-    display = DisplayGeometry(2, -1280, -80, 1280, 720, 1, False)
-    regions = []
-
-    def grab(region):
-        regions.append(region)
-        return SimpleNamespace(size=(1280, 720), bgra=bytes(1280 * 720 * 4))
-
-    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(displays, "list_displays", lambda: [display])
-    monkeypatch.setattr(displays, "cursor_position", lambda: (-100, 100))
-    monkeypatch.setattr(mss, "MSS", lambda: nullcontext(SimpleNamespace(grab=grab)))
-    monkeypatch.setattr(backend, "live_backend", lambda: pytest.fail("unexpected live input"))
-    monkeypatch.setattr(
-        cli,
-        "load_config",
-        lambda *_: cli.Config(
-            provider="fake:demo",
-            decider="local",
-            data_dir=str(tmp_path),
-            runs_dir=str(tmp_path),
-        ),
-    )
-    assert cli.main(["run", "--text", "demo", "--no-tap"]) == 0
-    assert regions[0] == {"left": -1280, "top": -80, "width": 1280, "height": 720}
-    output = capsys.readouterr().out
-    assert "dry-run (nothing is injected)" in output
-    assert "mouse_move(-639.5,280.5)" in output
-
-
-def test_windows_cannot_disable_live_hooks(monkeypatch, capsys):
-    from freefall import cli
-
-    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(cli, "_run_async", lambda *_: pytest.fail("unexpected live input"))
-    assert cli.main(["run", "--live", "--yes-live", "--provider", "ollama:test", "--no-tap"]) == 2
-    assert "requires the Esc" in capsys.readouterr().out

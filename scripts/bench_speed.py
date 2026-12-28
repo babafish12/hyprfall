@@ -50,7 +50,6 @@ import platform
 import random
 import shutil
 import struct
-import subprocess
 import sys
 import time
 import uuid
@@ -728,15 +727,7 @@ def table(results: dict) -> str:
 
 
 def machine() -> str:
-    chip = ""
-    if sys.platform == "darwin":
-        try:
-            chip = subprocess.run(
-                ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5
-            ).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            chip = ""
-    return f"{chip or platform.processor() or platform.machine()}, {platform.system()} {platform.release()}, Python {platform.python_version()}"
+    return f"{platform.processor() or platform.machine()}, {platform.system()} {platform.release()}, Python {platform.python_version()}"
 
 
 def run_label(args: dict) -> dict:

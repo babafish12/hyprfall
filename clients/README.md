@@ -1,24 +1,31 @@
-# Freefall clients for Windows and Linux
+# The Rust parts
 
-Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. The macOS
-client is the Swift package in `app/` (moving to `clients/macos/`). Layout,
-technology choice and first tasks: `MONOREPO.md`.
+This workspace comes from [Freefall](https://github.com/walidboulanouar/freefall).
+**`hyprfall talk`, the app and the bar do not use it**: they are Python. It holds
+Freefall's own Linux client (X11 and Wayland portals), which connects to
+`hyprfall serve`, and a Rust copy of the safety gate and the line parser that
+is tested against the Python ones. Freefall's Windows and Mac clients are not
+in this repository.
+
+```
+protocol/         the wire contract (events, envelope, payloads); the schema is ../protocol/
+core/             session, safety, privacy, fakes
+linux/            the Linux backends and the freefall-linux binary
+brain/pycompat/   how Python's str and re read text (generated tables, pattern translator)
+brain/gate/       the safety gate's deny and key-combination rules
+brain/lines/      the command line grammar, key names and draw lines
+scripts/          fake_brain.py: the real brain with the scripted fake model, for client tests
+```
 
 ```
 make test-clients       # every Rust test, plus end-to-end runs against the real brain with the fake model
-make test-windows       # Windows crate only
-make check-windows      # type-check the real Windows backends from any OS (needs the msvc target in rustup)
 make test-linux         # Linux crate only
-make check-linux        # type-check the Linux backends for x86_64 Linux from any OS (rustup target)
 make e2e-linux          # Linux only: real backends against Xvfb, at-spi2-core and GTK windows
-make appimage-linux     # Linux x86_64 only: AppImage with the bundled brain (the release workflow builds the published one)
+make appimage-linux     # Linux x86_64 only: AppImage with the bundled brain
 make build-clients      # release binaries
 ```
 
-The Windows client's real backends, its fixture app, end-to-end test and MSI
-packaging: `windows/README.md`.
-
-Every test runs on any OS: the OS seams (`core/src/backend.rs`: capture,
+The tests need no desktop: the OS seams (`core/src/backend.rs`: capture,
 accessibility, input, process identity) have fakes (`core/src/fakes.rs`) that
 never capture the real screen or touch the real pointer or keyboard. The
 end-to-end tests start the brain with the scripted fake model
@@ -133,11 +140,9 @@ from the client name).
 
 What has run where:
 
-- macOS: every pure part (pixels and JPEG, window ownership, paint tracking,
+- Unit tests: every pure part (pixels and JPEG, window ownership, paint tracking,
   the AT-SPI walk over a scripted bus, key maps, XInput2 mapping, portal
-  parsing, target resolution, the stop-monitor rule) is unit-tested;
-  `make check-linux` type-checks and clippy-checks all Linux code except the
-  `pipewire` module.
+  parsing, target resolution, the stop-monitor rule).
 - Real Linux (Ubuntu 24.04, Xvfb, throwaway machine): `scripts/e2e.sh`
   passes, and `pw.rs` type-checks against libpipewire. The Wayland portals
   at runtime have not run; the AppImage script has run there (see the PR).
@@ -148,15 +153,15 @@ The AppImage script remaps build paths in the binary (`--remap-path-prefix`),
 drops pip's `direct_url.json`, and fails if the home or repo path appears in
 the client, the brain or its metadata.
 
-Hosted services (public #1250): the brain the AppImage or the Windows client
+Hosted services (public #1250): the brain the AppImage
 starts by itself keeps the shell's keys but runs with `serve
 --only-named-hosted`, so the safety check and speech-to-text use a hosted
 model only when you named one (`decider` / `stt` in the config file,
-`FREEFALL_DECIDER` / `FREEFALL_STT`, `--decider` / `--stt`). Both
-clients print at the start of every run which hosted services the brain sends
+`FREEFALL_DECIDER` / `FREEFALL_STT`, `--decider` / `--stt`). The
+client prints at the start of every run which hosted services the brain sends
 the screen, text or audio to, from its `session.created`; a job an older brain
 does not report is printed as "an unknown service". `Freefall.AppImage brain`
-and `freefall-brain.cmd` run by hand do not add the flag.
+run by hand does not add the flag.
 
 Consent before the first frame: a run without `--text` connects, prints
 "connected, no screen sent" and exits. It sends no frame, and the client
@@ -165,29 +170,26 @@ A real run with `--text` names those hosted services, and the brain itself
 when `--brain` is on another machine, then waits for Enter before its first
 frame (`--yes` accepts without asking; no terminal and no `--yes` sends no
 frame). What is shared and how to stop is printed after the yes. The yes is
-kept per recipient in `~/.freefall/client-consent.json`
-(`%USERPROFILE%\.freefall` on Windows), and a run that names a service not
-accepted yet asks again, as the Mac app's disclosure does. `--fake` runs send
+kept per recipient in `~/.freefall/client-consent.json`, and a run that names
+a service not accepted yet asks again. `--fake` runs send
 the fixture frame and do not ask.
 
-Owner proof: a launcher that starts the brain (AppRun, `freefall.cmd`, the
-Windows client's own start) gives it a fresh 32-byte token in
+Owner proof: a launcher that starts the brain (AppRun) gives it a fresh 32-byte token in
 `FREEFALL_OWNER_TOKEN`, and the client the same token with
 `FREEFALL_OWNER_BRAIN` naming that brain's URL. The client proves the token
 with HMAC-SHA256 over a fresh nonce in `session.create` and stops with "brain
 not verified" before any frame unless the brain proves it back in
-`session.created` (the Mac app's handshake, `core/src/owner.rs`). A brain the
+`session.created` (`core/src/owner.rs`). A brain the
 launch did not start is used but named: "brain not verified: this launch did
-not start the brain". The Windows client starts its brain on the next free
-port when another program (not a Freefall brain) holds the asked one.
+not start the brain".
 `FREEFALL_OWNER_BRAIN` names the brain the token is for, so a token in the
 environment is never offered to a brain at another address. Until the proof
 matches, the client acts on nothing the brain sends. A brain started with a
 token serves only the Freefall that started it, so a second launch while it
-runs (a second AppImage, Start menu entry or terminal run) is refused: the
+runs (a second AppImage or terminal run) is refused: the
 client says another Freefall is running and to close it first, and exits 3.
 
 Dependencies are pinned exactly in `Cargo.toml` and fixed with checksums in
 `Cargo.lock`; build with `--locked`. Add one only pinned, with a reason.
 Linux: `x11rb` 0.13.2, `zbus` 5.13.2 (pure Rust), `jpeg-encoder` 0.6.1 (pure
-Rust, all OSes), `pipewire` 0.9.2 (optional, needs libpipewire-0.3 and clang).
+Rust), `pipewire` 0.9.2 (optional, needs libpipewire-0.3 and clang).

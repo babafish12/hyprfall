@@ -1,6 +1,6 @@
 # Contributing to Hyprfall
 
-Thanks for helping. Hyprfall is [Freefall](https://github.com/walidboulanouar/freefall) made to work on Hyprland. What it adds is in `src/freefall/talk/` and in the files named `*linux*`, `_hyprland.py` and `_wayland.py`. Everything else is Freefall's code: a change to that, or to the Mac and Windows apps, belongs in the original project.
+Thanks for helping. Hyprfall is [Freefall](https://github.com/walidboulanouar/freefall) made to work on Hyprland. What it adds is in `src/freefall/talk/` and in the files named `*linux*`, `_hyprland.py` and `_wayland.py`. Everything else is Freefall's code: a change to that belongs in the original project, and so does anything for the Mac or Windows. This repository is for Linux only.
 
 Pull requests go to the branch `linux-hyprland`. A few rules keep this safe to run on people's machines.
 
@@ -17,6 +17,15 @@ One test in the full suite fails if your clone also has Freefall as a remote: `t
 
 What is refused as text is in `src/freefall/safety/shell_text.py` and `gate.py`, and once more in Rust in `clients/brain/gate`. Both read the list in `clients/brain/gate/tests/fixtures/shell_text_cases.json`: add a line there for each change, one that is refused and one that is not. Test the check only, never run such a command.
 
+## Taking changes from Freefall
+
+The files for the Mac and Windows were removed in 0.8.2, so a plain merge of Freefall's `main` no longer works without care:
+
+- Git reports a conflict for each removed file that Freefall has changed since. Leave those files deleted.
+- New files for the Mac or Windows come in without a conflict (`app/`, `clients/windows/`, `packaging/homebrew/`, `act/windows.py`, `act/quartz.py` and the like). Delete them again, and what refers to them in the Makefile, the workflows and `pyproject.toml`.
+- What stays on purpose is the *rules* for those systems in the safety gate, the key names and the protocol (`safety/gate.py`, `act/keys.py`, `platforms.py`, `clients/brain/gate`). They are shared, checked against recorded cases, and taking them out would make the gate harder to compare with Freefall's.
+- Taking over single commits is easier than merging. Run the full test suite afterwards.
+
 The rest of this page comes from Freefall and still holds for the shared code.
 
 ## Setup
@@ -27,38 +36,23 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/python -m pytest
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
-
 ## The merge gate: `make ci`
 
 Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+part, on every pull request. It stops at the first problem:
 
 | Part | Target | What it checks |
 | --- | --- | --- |
 | Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
 | Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
+| Python | `make ci-python` | every test, with the line coverage |
+| Rust | `make ci-rust` | `cargo clippy -D warnings`, every Rust test |
 | Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
 
 `make fmt` formats Python and Rust and applies the safe lint fixes. The tools
 are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
 (`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
+install 1.98.1 --component clippy,rustfmt`).
 
 Run `make tools` to install the full set. Individual CI targets install only
 their required binaries and share the same pinned Python tools environment
@@ -69,9 +63,7 @@ offline, use `sh scripts/ci/test_tools.sh`.
 
 Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
 every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
+timeout on every job, no `continue-on-error`.
 
 A test that runs over 2 minutes stops pytest with every thread's traceback
 (`tests/hang_guard.py`), so a hang fails its job fast instead of at the job's
@@ -79,13 +71,9 @@ time limit. A test that needs longer says so with
 `@pytest.mark.timeout_s(seconds)`; `FREEFALL_TEST_TIMEOUT_S=0` turns the limit
 off for a debugger. Coverage (`make ci-python`) makes tests slower and CI
 runners are slower still, so mark any test that takes over 40 s under
-`make ci-python` (`--durations=40` lists them). On Windows each asyncio event loop opens
-two loopback TCP ports, which stay taken for minutes after the loop closes:
-in a test that makes many calls, share one loop (`asyncio.Runner`, as in
-`tests/test_gate_always_ask.py`) rather than an `asyncio.run` per call.
-`tests/conftest.py` also makes those ports close at once on Windows
-(`tests/loopback_pairs.py`).
-
+`make ci-python` (`--durations=40` lists them). In a test that makes many calls,
+share one event loop (`asyncio.Runner`, as in `tests/test_gate_always_ask.py`)
+rather than an `asyncio.run` per call.
 
 ## What a change has to keep
 
@@ -116,13 +104,13 @@ in a test that makes many calls, share one loop (`asyncio.Runner`, as in
 
 Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
 
-## Windows and Linux clients
+## The Rust parts
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
+`clients/` holds Freefall's own Linux client and the Rust copy of the gate and
+the line parser. `hyprfall talk` does not use them. `make test-clients` runs
+their tests, [clients/README.md](clients/README.md) describes them. The wire
+protocol is `protocol/freefall-protocol.v1.json`: change it first, then the
+brain and the client (`make test-protocol`).
 
 ## Style
 

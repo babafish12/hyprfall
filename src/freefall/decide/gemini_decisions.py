@@ -16,8 +16,8 @@ id), `probabilities` and `confidence`; a score answer has `score` (the
 expected level), `probabilities` per level index and `confidence`. Only input
 tokens are billed; output tokens are always 0.
 
-Frames and text go to Google: the app names Google in its disclosure when the
-decider is this backend (FreefallCore/Disclosure.swift, `deciderVendor`).
+Frames and text go to Google: an app has to name Google when the decider
+is this backend.
 
 A reply that answered with nothing usable (an error status, a blocked input,
 an incomplete or wrong answer set, an out-of-range value) raises

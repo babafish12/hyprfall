@@ -1,5 +1,5 @@
 //! The command lines the brain sends in `computer.commands`, the same grammar
-//! as the Python and Swift parsers:
+//! as the Python parser:
 //!
 //! ```text
 //! move X Y            click X Y [left|right|middle] [xN]    double X Y
@@ -125,7 +125,7 @@ fn tokens(rest: &str) -> impl Iterator<Item = &str> {
 }
 
 /// A whole or decimal number in the i32 range, rounded half to even like the
-/// Python and Swift parsers. No exponents.
+/// Python parser. No exponents.
 fn int(tok: Option<&str>) -> Result<i64, String> {
     let t = tok.ok_or("missing number")?;
     let unsigned = t.strip_prefix('-').unwrap_or(t);

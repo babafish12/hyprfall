@@ -1,7 +1,6 @@
 """Speech model commands report storage failures over the app's line protocol."""
 
 import signal
-import sys
 
 import pytest
 
@@ -32,7 +31,6 @@ def test_install_reports_failed_partial_file_cleanup(folder, monkeypatch, capsys
     folder.mkdir(parents=True)
     first = next(iter(local_speech.MODELS[SPEC].files))
     (folder / (first + ".part")).mkdir()
-    monkeypatch.setattr(local_speech, "other_copies", lambda: [])
     monkeypatch.setattr(local_speech.httpx.Client, "stream", lambda *a, **kw: denied())
     assert main(["speech-model", "install", SPEC]) == 1
     assert capsys.readouterr().out.startswith("error Cannot save")
@@ -50,20 +48,6 @@ def test_remove_does_not_claim_success_if_files_remain(folder, monkeypatch, caps
     out = capsys.readouterr().out
     assert out.startswith("error Cannot remove") and "missing" not in out.splitlines()
     assert (folder / "model.bin").is_file()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows blocks removal of a file opened without delete sharing")
-def test_locked_file_can_be_removed_after_the_reader_closes(folder, capsys):
-    folder.mkdir(parents=True)
-    model = folder / "model.bin"
-    model.write_bytes(b"model")
-    with model.open("rb"):
-        assert main(["speech-model", "remove", SPEC]) == 1
-        assert capsys.readouterr().out.startswith("error Cannot remove")
-        assert model.is_file()
-    assert main(["speech-model", "remove", SPEC]) == 0
-    assert capsys.readouterr().out == "missing\n"
-    assert not folder.exists()
 
 
 def test_already_absent_model_is_a_success(folder, capsys):

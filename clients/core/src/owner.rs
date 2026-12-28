@@ -111,7 +111,7 @@ pub enum Place {
     Use(SocketAddr),
 }
 
-/// The ports tried after the asked one, as the Mac app (8766 to 8775 for 8765).
+/// The ports tried after the asked one (8766 to 8775 for 8765).
 pub const MORE_PORTS: u16 = 10;
 
 /// Pick the place for `asked` with `probe` (`listener` outside tests).
@@ -141,11 +141,7 @@ pub fn place(asked: SocketAddr, probe: &dyn Fn(SocketAddr) -> Listener) -> Resul
         }
     }
     let p = asked.port();
-    let which = if cfg!(windows) {
-        format!("netstat -ano | findstr :{p}")
-    } else {
-        format!("ss -ltnp | grep :{p}")
-    };
+    let which = format!("ss -ltnp | grep :{p}");
     Err(format!(
         "Port {p} is used by another program (not a Freefall brain), and so are ports {} to {last}. \
          Close the program using port {p} (see which one with: {which}), then start Freefall again.",

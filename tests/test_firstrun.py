@@ -12,7 +12,6 @@ import pytest
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 from freefall.cli import (
-    app_selection,
     build_parser,
     doctor_fixes,
     doctor_notes,
@@ -30,13 +29,7 @@ from freefall.server.dispatch import DryRunOnly, WireSink
 from freefall.server.session import HEADER, Session
 
 FAKE_OR_KEY = "sk-or-v1-" + "x" * 24  # synthetic, built at runtime
-ALL_OK = [
-    ("Screen Recording", "ok", ""),
-    ("Input Monitoring", "ok", ""),
-    ("Post events", "ok", ""),
-    ("Accessibility", "ok", ""),
-    ("Microphone", "ok", ""),
-]
+ALL_OK = [("Hyprland", "ok", ""), ("Screenshots", "ok", ""), ("Esc twice", "ok", "")]
 
 
 def _clear_keys(monkeypatch):
@@ -63,13 +56,10 @@ def test_doctor_all_good(monkeypatch):
 
 def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     _clear_keys(monkeypatch)
-    perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", ""), ("Microphone", "DENIED", "")]
-    fixes = doctor_fixes(perms, set(), set(), Config(), host_app="Terminal")
+    perms = [("Hyprland", "ok", ""), ("Screenshots", "MISSING", "install grim")]
+    fixes = doctor_fixes(perms, set(), set(), Config())
     text = "\n".join(fixes)
-    assert len(fixes) == 3
-    assert "Screen Recording is off" in text and "turn on Terminal" in text
-    assert "Privacy_ScreenCapture" in text
-    assert "Microphone is blocked for Terminal" in text
+    assert len(fixes) == 2 and fixes[0] == "Screenshots: install grim"
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
     assert "offline 'local' checker" in doctor_notes(Config())[0]
@@ -113,7 +103,7 @@ def test_openai_responses_key(monkeypatch, env):
     if env:
         monkeypatch.setenv(env, "synthetic-key")
 
-    report = "\n".join(selected_key_report(cfg, None, None))
+    report = "\n".join(selected_key_report(cfg))
     notes = "\n".join(serve_notes(cfg))
     assert "synthetic-key" not in report + notes
     if env:
@@ -143,7 +133,7 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
     monkeypatch.setenv("FREEFALL_APP_KEYS", "OPENROUTER_API_KEY")
     notes = serve_notes(Config(provider="openrouter:x/y", decider="local"))
-    assert notes[-1] == "model openrouter:x/y uses OPENROUTER_API_KEY, from Freefall.app (Keychain)"
+    assert notes[-1] == "model openrouter:x/y uses OPENROUTER_API_KEY, from the app that started this brain"
     assert len(notes) == 2 and "push to talk is off" in notes[0]  # no OpenAI key for speech (public #1250)
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("FREEFALL_APP_KEYS")
@@ -152,69 +142,40 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
 
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("FREEFALL_APP_KEYS", "")  # started by the app, nothing saved
-    assert "not saved in Freefall.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
+    monkeypatch.setenv("FREEFALL_APP_KEYS", "")  # started by an app, nothing saved
+    assert "has not saved" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
     monkeypatch.delenv("FREEFALL_APP_KEYS")  # started by hand
-    monkeypatch.setattr("sys.platform", "darwin")
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
-    assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
-
-
-@pytest.mark.parametrize("platform", ["linux", "win32"])
-def test_missing_key_advice_matches_preview_platform(monkeypatch, platform):
-    _clear_keys(monkeypatch)
-    monkeypatch.delenv("FREEFALL_APP_KEYS", raising=False)
-    monkeypatch.setattr("sys.platform", platform)
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
-    assert "needs OPENROUTER_API_KEY" in note and "Freefall.app" not in note
-    if platform == "win32":
-        assert "user environment variables" in note and "export " not in note
-        assert "restart" in note
-    else:
-        assert "export OPENROUTER_API_KEY=" in note
-
-
-class _Run:
-    def __init__(self, provider, has_key):
-        self.provider, self.has_key, self.calls = provider, has_key, []
-
-    def __call__(self, argv):
-        from types import SimpleNamespace
-
-        self.calls.append(argv)
-        if argv[0].endswith("defaults"):
-            return SimpleNamespace(returncode=0 if self.provider else 1, stdout=(self.provider or "") + "\n")
-        return SimpleNamespace(returncode=0 if self.has_key else 44, stdout="")
+    assert "export OPENROUTER_API_KEY=" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
 
 
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("FREEFALL_KEYCHAIN_SERVICE", "ai.freefall.test")
-    run = _Run("OpenRouter", True)
-    app = app_selection(run)
-    assert app == ("OpenRouter", True)
-    keychain_call = run.calls[1]
-    assert keychain_call[:2] == ["/usr/bin/security", "find-generic-password"]
-    assert "-w" not in keychain_call and "-g" not in keychain_call  # never reads the secret
-    assert keychain_call[keychain_call.index("-s") + 1] == "ai.freefall.test"
-    lines = selected_key_report(Config(provider="openrouter:x/y"), *app)
-    assert lines[0] == (
-        "Selected model: openrouter:x/y. FAIL: its key OPENROUTER_API_KEY is NOT set in this terminal, "
-        "so every request to a brain started here fails."
-    )
-    assert "saved in the Keychain" in lines[1] and "only to the brain the app starts" in lines[1]
-
+    [line] = selected_key_report(Config(provider="openrouter:x/y"))
+    assert "FAIL: its key OPENROUTER_API_KEY is NOT set" in line
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
-    lines = selected_key_report(Config(provider="openrouter:x/y"), *app_selection(_Run("OpenRouter", False)))
-    assert "available here (from $OPENROUTER_API_KEY)" in lines[0]
-    assert "no OPENROUTER_API_KEY is saved in the app" in lines[1]
-    assert not any("sk-or" in line for line in lines)
+    [line] = selected_key_report(Config(provider="openrouter:x/y"))
+    assert "available here (from $OPENROUTER_API_KEY)" in line and "sk-or" not in line
+    assert selected_key_report(Config(provider="fake:demo")) == ["Selected model: fake:demo (needs no key)"]
 
-    assert selected_key_report(Config(provider="fake:demo"), *app_selection(_Run("Demo", True))) == [
-        "Selected model: fake:demo (needs no key)",
-        "Freefall.app uses Demo, which needs no key.",
+
+def test_the_desktop_checks_say_what_is_missing(monkeypatch):
+    from freefall import _hyprland, cli
+    from freefall.act import interrupt_linux
+    from freefall.capture import linux
+
+    def no_grim():
+        raise RuntimeError("install grim")
+
+    monkeypatch.setattr(_hyprland, "available", lambda: False)
+    monkeypatch.setattr(linux, "GrimBackend", no_grim)
+    monkeypatch.setattr(interrupt_linux, "open_devices", lambda keyboards_only=False: {})
+    rows = cli._perm_checks()
+    assert [(name, status) for name, status, _ in rows] == [
+        ("Hyprland", "MISSING"),
+        ("Screenshots", "MISSING"),
+        ("Esc twice", "MISSING"),
     ]
-    assert app_selection(_Run(None, True)) == (None, None)  # app never opened
+    assert rows[1][2] == "install grim" and rows[2][2] == interrupt_linux.NO_ACCESS
 
 
 def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
@@ -395,9 +356,9 @@ def test_cli_live_without_a_terminal_aborts_cleanly(monkeypatch, capsys):
     assert "no terminal" in capsys.readouterr().out
 
 
-def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
+def test_voice_that_stays_on_this_computer_is_never_moved_to_deepseek(monkeypatch):
     """whisper-local needs no key, so the DeepSeek dictation fallback never
-    replaces it: the audio stays on this Mac even with DeepSeek as the planner."""
+    replaces it: the audio stays on this computer even with DeepSeek as the planner."""
     _clear_keys(monkeypatch)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
     cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt="whisper-local")

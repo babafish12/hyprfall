@@ -193,7 +193,7 @@ pub(crate) fn res() -> &'static Res {
     })
 }
 
-/// Double-quoted, with the escapes `unquote` (and the Swift parser) read.
+/// Double-quoted, with the escapes `unquote` read.
 pub fn quote(text: &str) -> String {
     let s = text
         .replace('\\', "\\\\")

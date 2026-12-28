@@ -15,7 +15,6 @@ model, capture or input.
 
 import asyncio
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -47,18 +46,13 @@ class HangingSession:
 
 
 async def open_control(path: Path):
-    if sys.platform == "win32":
-        info = json.loads(path.read_text())
-        reader, writer = await asyncio.open_connection("127.0.0.1", info["port"])
-        return reader, writer, {"token": info["token"]}
-    reader, writer = await asyncio.open_unix_connection(str(path))
-    return reader, writer, {}
+    return await asyncio.open_unix_connection(str(path))
 
 
 def test_cancelling_the_brain_cancels_a_control_request_in_flight(monkeypatch):
     async def run():
         with socket_dir() as tmp:
-            path = Path(tmp) / ("control.json" if sys.platform == "win32" else "control.sock")
+            path = Path(tmp) / "control.sock"
             monkeypatch.setattr(server, "socket_path", lambda port: path)
             monkeypatch.setattr(server, "take_owner_token", lambda: None)
             hubs = []
@@ -75,8 +69,8 @@ def test_cancelling_the_brain_cancels_a_control_request_in_flight(monkeypatch):
                     await asyncio.sleep(0.01)
             session = HangingSession()
             hubs[0].sessions.add(session)
-            reader, writer, auth = await open_control(path)
-            writer.write(json.dumps({"op": "observe", **auth}).encode() + b"\n")
+            reader, writer = await open_control(path)
+            writer.write(json.dumps({"op": "observe"}).encode() + b"\n")
             await writer.drain()
             async with asyncio.timeout(5):
                 await session.started.wait()

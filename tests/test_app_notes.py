@@ -119,7 +119,6 @@ def test_a_broken_file_means_no_notes_and_is_never_overwritten(store):
     assert store.path.read_text(encoding="utf-8") == "{not json"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 def test_the_notes_file_is_owner_only(store):
     store.add("Mail", MAIL_NOTE)
     assert store.path.stat().st_mode & 0o777 == 0o600
@@ -400,27 +399,6 @@ def test_cli_json_says_plainly_when_the_config_is_broken(tmp_path, capsys):
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 2 and not got["ok"] and got["apps"] == {}
     assert got["error"].startswith("The brain's config file has an error")
-
-
-def test_cli_hints_when_macos_shows_the_app_under_another_name(cli, monkeypatch):
-    import freefall.cli as cli_module
-
-    monkeypatch.setattr(cli_module, "_running_apps", lambda: [("Mail.app", "Courrier"), ("Safari.app", "Safari")])
-    code, out, err = cli("add", "Mail", MAIL_NOTE)
-    assert code == 0 and out == "Mail: 1 of 5 notes\n"
-    assert 'macOS shows this app as "Courrier"' in err and 'freefall notes add "Courrier"' in err
-    assert cli("add", "Safari", "Use private windows")[2] == ""  # shown as typed: no hint
-    assert cli("add", "Courrier", MAIL_NOTE)[2] == ""
-
-
-def test_shown_name_hint_matches_the_bundle_name_only():
-    from freefall.app_notes import shown_name_hint
-
-    running = [("Mail.app", "Courrier"), ("Notes.app", "Notes")]
-    assert shown_name_hint("mail", running) == "Courrier"
-    assert shown_name_hint("Courrier", running) is None
-    assert shown_name_hint("Notes", running) is None
-    assert shown_name_hint("Mailspring", running) is None
 
 
 class FakeMsvcrt:

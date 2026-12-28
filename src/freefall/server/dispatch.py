@@ -11,7 +11,7 @@ from io import BytesIO
 
 from PIL import Image
 from .. import draw
-from ..act.quartz import DryRunBackend
+from ..act.dry_run import DryRunBackend
 from ..act.events import sync_held
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
@@ -245,11 +245,11 @@ class MissingKey(ValueError):
     overlay's 40 characters."""
 
     def __init__(self, vendor: str, env: str, platform: str | None = None):
-        """`platform`: the client's, from session.create (the Mac app sends none)."""
+        """`platform`: the client's, from session.create (some send none)."""
         self.vendor, self.env = vendor, env
         name = VENDOR_NAMES.get(vendor, vendor)
         if os.environ.get("FREEFALL_APP_KEYS") is not None:
-            # Freefall.app started this brain (cli.APP_KEYS_ENV) and strips
+            # An app started this brain (cli.APP_KEYS_ENV) and strips
             # inherited keys from it: a variable would never reach it.
             super().__init__(f"No key for {name}. Paste it in Settings > Models.")
         elif platform == "windows":

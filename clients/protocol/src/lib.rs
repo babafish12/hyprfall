@@ -459,7 +459,7 @@ impl BrainEvent {
             ev::LABEL_UPDATED => BrainEvent::Label(data(&env)?),
             ev::COMMANDS => {
                 let mut batch: Commands = data(&env)?;
-                // As on Swift, the batch supplies only missing frame references.
+                // The batch supplies only missing frame references.
                 // The session still handles legacy seq and validates the mapping.
                 if let Some(seq) = batch.frame_seq {
                     for cmd in &mut batch.cmds {

@@ -10,7 +10,7 @@ import brain_host
 import pytest
 
 from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
+from freefall.act.dry_run import DryRunBackend
 from freefall.brain import Brain, BrainConfig
 from freefall.brain.loop import is_search_field
 from freefall.capture.ring import FrameRing

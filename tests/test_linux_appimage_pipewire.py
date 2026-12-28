@@ -4,12 +4,9 @@ starts the client or a brain. Fakes stand in for the client and the Python."""
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="AppRun is a POSIX shell script")
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_RUN = ROOT / "clients/linux/packaging/AppRun"

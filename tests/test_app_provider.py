@@ -15,7 +15,7 @@ from freefall.providers import _http
 from freefall.providers.base import Message, ProviderError
 from freefall.providers.openai_compatible import OpenAICompatibleProvider
 
-APP_DEFAULT = "ollama:qwen2.5vl:7b"  # the app's Local default (BrainLaunch.swift)
+APP_DEFAULT = "ollama:qwen2.5vl:7b"  # the app's Local default
 MINIMAL = '[keys]\nollama = "OLLAMA_API_KEY"\n'
 
 

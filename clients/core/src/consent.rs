@@ -143,18 +143,9 @@ fn output_sharing(sharing: &Option<String>, output: &mut dyn FnMut(String)) {
     }
 }
 
-/// `~/.freefall/client-consent.json`: the user's home, USERPROFILE first on
-/// Windows (a HOME set by Git Bash or MSYS may point elsewhere), HOME first
-/// everywhere else.
+/// `~/.freefall/client-consent.json` in the user's home.
 pub fn default_path() -> Option<PathBuf> {
-    let order = if cfg!(windows) {
-        ["USERPROFILE", "HOME"]
-    } else {
-        ["HOME", "USERPROFILE"]
-    };
-    let home = order
-        .iter()
-        .find_map(|name| std::env::var_os(name).filter(|h| !h.is_empty()))?;
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
     Some(Path::new(&home).join(".freefall").join(FILE))
 }
 

@@ -21,12 +21,10 @@ from freefall.server import session as session_mod
 from freefall.server.session import OVERLAY_CHARS, Session
 
 VOICED = b"\x00\x10\x00\xf0" * 8000  # speech-like PCM16, not silence
-LIMIT = 40  # app/Sources/FreefallCore/CompanionNotice.swift: limit
+LIMIT = 40
 
 
-def test_overlay_limit_matches_the_app():
-    swift = open("app/Sources/FreefallCore/CompanionNotice.swift").read()
-    assert f"public static let limit = {LIMIT}" in swift
+def test_the_overlay_limit():
     assert OVERLAY_CHARS == LIMIT
 
 
@@ -86,7 +84,7 @@ def test_no_local_whisper_server_fits_and_logs_the_detail(offline, monkeypatch, 
     log = capsys.readouterr().err
     # Windows times out on a closed loopback port; macOS and Linux refuse the connection.
     assert any(f"No local Whisper server answers at 127.0.0.1:{port} ({e})" in log for e in CONNECT_FAILS)
-    assert f"127.0.0.1:{port}" in last_error and "Settings > Voice" in last_error
+    assert f"127.0.0.1:{port}" in last_error and "parakeet:v3" in last_error
 
 
 @pytest.mark.parametrize(

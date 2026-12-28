@@ -2,8 +2,7 @@
 
 The brain's order: the configured speech-to-text, then a speech model
 downloaded on this computer. When neither can transcribe, the error carries
-`speech_fallback`, and the Mac app transcribes its own copy with Apple's
-on-device speech (app/Sources/FreefallClient/OnDeviceSpeech.swift). Nothing is
+`speech_fallback`, and a client may transcribe its own copy. Nothing is
 sent anywhere on the fallback path, and a failure after the speech was
 recognized never asks for it.
 """

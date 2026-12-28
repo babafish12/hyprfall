@@ -13,13 +13,13 @@ path = "src/main.rs"
 
 [features]
 # Wayland capture through PipeWire. Needs libpipewire-0.3 and clang at build
-# time, so it is off for plain builds (and for the cross check on macOS); the
+# time, so it is off for plain builds; the
 # Linux CI job and the AppImage turn it on.
 pipewire = ["dep:pipewire"]
 
 [dependencies]
 freefall-client-core.workspace = true
-# Pure Rust JPEG encoder (no C library), used on every OS so it is tested on macOS.
+# Pure Rust JPEG encoder (no C library).
 jpeg-encoder = "=0.6.1"
 
 # Every dependency is pinned exactly; Cargo.lock fixes the transitive ones.
