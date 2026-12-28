@@ -12,7 +12,7 @@ from freefall import cli, names
 from freefall.config import Config, load_config
 from freefall.safety.gate import starts_freefall_agent
 from freefall.talk import app
-from freefall.talk.listen import after_name
+from freefall.talk.listen import after_name, has_name
 
 pytestmark = pytest.mark.skipif(not names.LINUX, reason="only the Linux version has the new name")
 
@@ -145,6 +145,20 @@ def test_every_way_it_may_be_written_down_is_the_name(heard):
 )
 def test_other_words_are_not(heard):
     assert after_name(heard, names.wake_words("Hyprfall")) is None
+
+
+@pytest.mark.parametrize(
+    "heard",
+    ["Überfall", "Überfälle", "Ein Überfall", "Der Überfall", "Hey, Überfall", "Hypervisor", "Hyperfeld", "Hyper"]
+    + ["Hyperschall", "Viper fall", "Frivol", "Friedvoll", "Trivial", "Vielfalt", "Verfall", "Reinfall", "Rivale"]
+    + ["Liberal", "Firewall", "Rainfall", "Arrival", "Revival", "Hier soll", "Wie wollen", "Pro Fall", "Vier Fälle"]
+    + ["Very well", "Free will", "Hi all"],
+)
+def test_an_ordinary_word_that_sounds_like_it_does_not_wake_it(heard):
+    known = names.wake_words("Hyprfall")
+    for said in (f"{heard} auf dem Bildschirm", f"{heard}, schliess das Fenster", heard):
+        assert after_name(said, known) is None and not has_name(f"das war {said}", known)
+    assert after_name("Überfall, öffne Firefox", [*known, "Überfall"]) == "öffne Firefox"  # they practised it so
 
 
 def test_a_name_of_their_own_stands_alone():

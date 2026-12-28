@@ -311,7 +311,7 @@ In short: the sound never leaves your computer. **Your words as text and screens
 ## Limits
 
 - On Linux there is no list of the buttons on screen, so Claude names what it clicks, and the safety gate judges by that name. A page that tricks Claude into a wrong name could get around a question. Keep an eye on it, and press Esc if it goes wrong.
-- "Hyprfall" is understood well. Other names may be written in odd ways: practise yours in the window.
+- The speech models do not know the word "Hyprfall" and write it as "Hyperfall" or "Hyper fall". Those count, and so does "Freefall". Ordinary words that sound similar, such as "Überfall" or "Hypervisor", are left out. If your voice is written in another way, *Practise the name* in the window teaches it. This was tested with written text only, not yet with many voices.
 - The microphone of a closed laptop sits next to the fan. Hyprfall tells your voice from that noise and from typing, at any level, but a voice no louder than the fan is misheard about one time in three. Loud music or a film in the room can hide the name too. Open the lid, or pick another input device.
 - What is said without the name while it works can be taken wrongly, both ways: a word to somebody else as meant for Hyprfall, or a remark to Hyprfall as meant for somebody else. The name makes it certain.
 - Every look at the screen is one question to Claude, about a second. Products with a model that watches live video react faster within a page.
@@ -337,6 +337,7 @@ It needs `bwrap`, `kwin_wayland`, `wf-recorder`, `ffmpeg`, `magick` and DMS. The
 **28 Dec 2026: 0.8.0**
 
 - Changed: Freefall for Hyprland is called Hyprfall now, with the command `hyprfall`, its own folders and a logo of its own. Settings, data and speech models come over by themselves, and "Freefall" still works as a name.
+- Changed: ordinary words and pairs of words that only sound like the name, such as "Überfall", "Firewall" or "very well", no longer wake it.
 - Changed: this README is new, with recordings of the real program.
 - Removed: Freefall's website, pictures and release machinery, which belong to the original.
 

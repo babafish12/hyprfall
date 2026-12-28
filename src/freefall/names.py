@@ -31,6 +31,32 @@ WAKE_WORDS = ("Hyprfall", "Hyperfall", "Freefall")
 SPOKEN = r"hyper ?fall|hyprfall|free ?fall"
 
 
+# Ordinary words that sound nearly like one of them. The microphone is always
+# on, so a sentence that begins with one of these must not wake it. Found by
+# running German, English and French dictionaries through listen.after_name.
+_ORDINARY = re.compile(
+    r"(?:über|ueber|uber|hinüber)\w*"
+    r"|hyper(?!(?:f|v|w|ph)[aeou]l+e?s?$)\w*"
+    r"|(?:ab|an|aus|be|durch|ein|fort|her|not|rain|rein|un|ver|vor|wasser|wind|zer|zu)f[aä]ll\w*"
+    r"|(?:frivol|friedvoll|wertvoll|weihevoll|wiewohl|liebevoll|reizvoll|heilvoll|trivial|rival|revival|arrival|liberal|libéral)\w*"
+    r"|(?:vielf[aä]lt|heerfolge|friedewald|freient|fricktal|friesenwall|finnwal|reisswol|reißwol|werwolf|werwölf|timberwol)\w*"
+    r"|(?:firewall|drywall|freewill|freewheel|freehold|freephone|threefold|sheepfold|hairball|airfoil|upheaval)\w*"
+    r"|(?:hibernal|hypoderm|hypergol|perfoli|trifoli|vitriol|vivaldi|rivoli|farfalle|variol|varietal|variétal)\w*"
+    r"|(?:viper|hipper|frail|frill|vial|viol|rial|riyal|phial|chiral|férial|vivo|fifo|frioul|hiervo[nr])\w*"
+)
+# Written as two words, both have to be halves of it: "Hyper fall" and "Frei
+# Fall", but not "hier soll", "pro Fall" or "very well".
+_HALVES = re.compile(r"(?:h[iy]pp?e?r?|three|fr(?:ee|ei|ie|ey|i|y)) (?:f|v|w|b|ph)[aou]l{1,2}s?")
+
+
+def ordinary(said: str) -> bool:
+    """Whether `said`, one or two words, is something else than the name."""
+    words = re.findall(r"\w+", said.lower())
+    if len(words) > 1 and not _HALVES.fullmatch(" ".join(words)):
+        return True
+    return bool(_ORDINARY.fullmatch("".join(words)))
+
+
 def wake_words(name: str) -> list[str]:
     if name.casefold() in (w.casefold() for w in WAKE_WORDS):
         return list(dict.fromkeys([name, *WAKE_WORDS]))

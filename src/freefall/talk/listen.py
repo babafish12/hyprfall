@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..audio.utterance import clean_transcript, is_stop
+from ..names import ordinary, wake_words
 from .interject import idle, stops
 from .voice import FRAME_MS, SOUNDS_DB, SPEAKS_DB, Voice, for_text
 
@@ -88,10 +89,12 @@ def after_name(text: str, names: list[str], enough: float = ALIKE) -> str | None
         words = list(re.finditer(r"\S+", start))
         best, end = 0.0, 0
         for name in names:
+            ours = enough >= ALIKE and len(wake_words(name)) > 1  # not one they have chosen or practised
             most = len(name.split()) + 1  # "Hyprfall" may be written "free fall"
             for n in range(1, min(most, len(words)) + 1):
-                score = alike(start[: words[n - 1].end()], name)
-                if score > best:
+                said = start[: words[n - 1].end()]
+                score = alike(said, name)
+                if score > best and not (ours and ordinary(said)):
                     best, end = score, words[n - 1].end()
         if best >= enough:
             return start[end:].lstrip(" ,.!?;:-–…").strip()
