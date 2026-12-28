@@ -12,7 +12,7 @@ Please report privately: on GitHub, open the **Security** tab of this repository
 - **What asks first:** paying and ordering always, by default. Other risky steps (signing in, sending, deleting, closing, commands in a terminal, shutting down) ask unless your own words asked for them. Each kind has a setting, and "never ask" is one of the choices.
 - **The gate judges a click by the name Claude gives it.** Hyprland offers no list of the buttons on the screen. A page made to trick the model can get a wrong name past the gate. This is a real limit, not a theoretical one: watch what it does on pages you do not trust.
 - **Claude Code has no tools here.** No shell, no files, no MCP servers, no hooks. It can only write command lines, and Hyprfall runs those through the gate. But it can type, also into a terminal that is open.
-- **Freefall's newer safety rules are not in here.** Hyprfall is built on Freefall 0.3.2 and earlier work, and Freefall has become stricter since. What Freefall refuses today and Hyprfall does not:
+- **Freefall's newer safety rules are not in here.** Hyprfall is built on Freefall 0.3.2, and Freefall has become stricter since. What Freefall refuses today and Hyprfall does not:
   - some spellings of deleting everything, such as `rm -r -f ~`, `rm --recursive --force ~`, `find ~ -delete`, or `rm` hidden in nested command substitutions. The common spellings, such as `rm -rf ~`, are refused.
   - downloading a script to a file and running it in the same line, or piping it to a shell through `parallel` and a few other programs. `curl … | sh` is refused.
 
