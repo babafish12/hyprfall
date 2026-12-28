@@ -14,9 +14,10 @@
 # identity is the one Developer ID Application certificate in the .p12.
 name: Release
 
+# Hyprfall: by hand only. These are the original's Mac, Windows and AppImage
+# builds, under the original's name; Hyprfall itself is installed from source.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -2031,6 +2031,9 @@ def main(argv: list[str] | None = None) -> int:
 def entry() -> int:
     """The command itself, `hyprfall` and by its old name `freefall`."""
     names.environment()
+    if names.LINUX and sys.argv[1:2] == ["update"]:  # it would look at the releases of Freefall
+        print("Hyprfall is updated from its repository: git pull, then the install command in the README.")
+        return 2
     for line in names.bring_over():
         print(line, file=sys.stderr)
     return main()

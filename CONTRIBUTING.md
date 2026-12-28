@@ -1,6 +1,19 @@
-# Contributing
+# Contributing to Hyprfall
 
-Thanks for helping. A few rules keep this project safe to run on people's machines.
+Thanks for helping. Hyprfall is [Freefall](https://github.com/walidboulanouar/freefall) made to work on Hyprland. What it adds is in `src/freefall/talk/` and in the files named `*linux*`, `_hyprland.py` and `_wayland.py`. Everything else is Freefall's code: a change to that, or to the Mac and Windows apps, belongs in the original project.
+
+Pull requests go to the branch `linux-hyprland`. A few rules keep this safe to run on people's machines.
+
+For a change to `hyprfall talk` these are the tests that matter. They need no microphone, no Claude and no running Hyprland:
+
+```bash
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python -e ".[dev,local-stt]"
+.venv/bin/python -m pytest tests/test_talk_*.py tests/test_linux_*.py tests/test_new_name.py
+ruff check . && ruff format --check .
+```
+
+The rest of this page comes from Freefall and still holds for the shared code.
 
 ## Setup
 
@@ -70,22 +83,8 @@ in a test that makes many calls, share one loop (`asyncio.Runner`, as in
 (`tests/loopback_pairs.py`).
 
 
-## How we review contributions
+## What a change has to keep
 
-Freefall can see your screen and act in your apps, and many people send
-changes, so every change goes through the same steps:
-
-- **Read by the maintainer.** Every change is reviewed by the maintainer
-  before it lands (`.github/CODEOWNERS`).
-- **Outside pull requests are ported, not merged as they are** (since 15
-  December 2026; the first 16 were merged directly). When we take a change
-  from an outside pull request, we write it into our own tree with its
-  tests, name the pull request in the commit and add its author as a
-  co-author (`Co-authored-by`), so you keep the credit.
-- **The merge gate.** `make ci` must pass: lint, every test (offline, no
-  real screen or input), and the security checks above (secret scan on the
-  full history, known-vulnerability audit of every pinned dependency,
-  license and source checks, workflow policy).
 - **The safety gate holds.** It asks before sending a
   message or email, deleting, purchases and payments, and entering
   credentials. No answer within 60 s means no, a client with no screen

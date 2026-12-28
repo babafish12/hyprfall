@@ -1,10 +1,21 @@
 # Security
 
-Freefall can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+Hyprfall hears you, sees your screen and controls your real mouse and keyboard. Treat it like any program with those powers.
 
 ## Reporting a vulnerability
 
-Please report privately to the maintainers (open a private security advisory on the repository once it is public). Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+Please report privately: on GitHub, open the **Security** tab of this repository and choose **Report a vulnerability**. Do not open a public issue. If the problem is in code that comes from [Freefall](https://github.com/walidboulanouar/freefall), report it there too.
+
+## `hyprfall talk` (Linux, Hyprland)
+
+- **It acts at once.** There is no dry run in this mode. Esc, "stop" or a tap on the key ends a request, and your own mouse and keyboard always come first.
+- **What asks first:** paying and ordering always, by default. Other risky steps (signing in, sending, deleting, closing, commands in a terminal, shutting down) ask unless your own words asked for them. Each kind has a setting, and "never ask" is one of the choices.
+- **The gate judges a click by the name Claude gives it.** Hyprland offers no list of the buttons on the screen. A page made to trick the model can get a wrong name past the gate. This is a real limit, not a theoretical one: watch what it does on pages you do not trust.
+- **Claude Code has no tools here.** No shell, no files, no MCP servers, no hooks. It can only write command lines, and Hyprfall runs those through the gate. But it can type, also into a terminal that is open.
+- **Not merged:** Freefall has made its safety rules stricter since version 0.3.2, which Hyprfall is built on. One example: it refuses `rm -rf /` also when it is hidden in nested command substitutions, and Hyprfall does not yet.
+- **What leaves the computer** is in the [README](README.md#privacy).
+
+The rest of this page is Freefall's own, about the code the two share and the Mac and Windows apps.
 
 ## What the project guarantees
 

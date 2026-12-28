@@ -172,7 +172,7 @@ def an_old_plugin(shell, **more):
 
 
 def test_it_takes_the_place_it_had_under_its_old_name(shell):
-    old = an_old_plugin(shell, command="/home/me/.local/bin/freefall")
+    old = an_old_plugin(shell, command="/usr/bin/freefall")
     was = {"id": bar.OLD_ID, "enabled": True}
     shell.settings.write_text(as_the_shell_writes(settings(a_bar(right=[*RIGHT, was, "clock"]))), "utf-8")
     shell.read()
