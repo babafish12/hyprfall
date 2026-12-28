@@ -1452,7 +1452,7 @@ class _ExactArgs(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog=names.COMMAND,
-        description="Voice-and-screen computer-use agent for macOS and Windows",
+        description="Voice-and-screen computer-use agent for Linux, macOS and Windows",
     )
     p.add_argument("--version", action="version", version=f"{names.COMMAND} {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -2034,8 +2034,9 @@ def entry() -> int:
     if names.LINUX and sys.argv[1:2] == ["update"]:  # it would look at the releases of Freefall
         print("Hyprfall is updated from its repository: git pull, then the install command in the README.")
         return 2
-    for line in names.bring_over():
-        print(line, file=sys.stderr)
+    if not {"-h", "--help", "--version"} & set(sys.argv[1:]):  # who only asks what this is has not moved in yet
+        for line in names.bring_over():
+            print(line, file=sys.stderr)
     return main()
 
 

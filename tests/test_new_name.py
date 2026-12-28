@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from freefall import names
+from freefall import cli, names
 from freefall.config import Config, load_config
 from freefall.safety.gate import starts_freefall_agent
 from freefall.talk import app
@@ -84,6 +84,14 @@ def test_a_socket_is_left_behind(before, monkeypatch):
         s.bind("some.sock")
         names.bring_over()
     assert not (before / ".hyprfall/some.sock").exists() and (before / ".hyprfall/models").is_dir()
+
+
+@pytest.mark.parametrize("asked", ["--help", "--version"])
+def test_asking_what_it_is_copies_nothing(before, monkeypatch, asked):
+    monkeypatch.setattr("sys.argv", ["hyprfall", asked])
+    with pytest.raises(SystemExit):
+        cli.entry()
+    assert not (before / ".hyprfall").exists() and not (before / ".config/hyprfall").exists()
 
 
 def test_without_an_old_one_nothing_is_made(home):
