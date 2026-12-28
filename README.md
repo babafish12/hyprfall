@@ -219,7 +219,7 @@ For each kind of step there is a setting: signing in, sending and posting, delet
 | `"always"` | Ask every time. The default for paying and ordering. |
 | `"never"` | Never ask. |
 
-**It can still go wrong.** It uses your real mouse and keyboard, and a model can misread a screen. Press Esc or say "stop" at any time. [SECURITY.md](SECURITY.md) has the details, also where Freefall's own rules are stricter by now.
+**It can still go wrong.** It uses your real mouse and keyboard, and a model can misread a screen. Press Esc or say "stop" at any time. Freefall itself has stricter safety rules by now, which are not in here: some dangerous terminal commands that it refuses are not refused by Hyprfall. [SECURITY.md](SECURITY.md) says which.
 
 ## Which Claude
 

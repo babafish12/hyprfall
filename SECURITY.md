@@ -12,7 +12,12 @@ Please report privately: on GitHub, open the **Security** tab of this repository
 - **What asks first:** paying and ordering always, by default. Other risky steps (signing in, sending, deleting, closing, commands in a terminal, shutting down) ask unless your own words asked for them. Each kind has a setting, and "never ask" is one of the choices.
 - **The gate judges a click by the name Claude gives it.** Hyprland offers no list of the buttons on the screen. A page made to trick the model can get a wrong name past the gate. This is a real limit, not a theoretical one: watch what it does on pages you do not trust.
 - **Claude Code has no tools here.** No shell, no files, no MCP servers, no hooks. It can only write command lines, and Hyprfall runs those through the gate. But it can type, also into a terminal that is open.
-- **Not merged:** Freefall has made its safety rules stricter since version 0.3.2, which Hyprfall is built on. One example: it refuses `rm -rf /` also when it is hidden in nested command substitutions, and Hyprfall does not yet.
+- **Freefall's newer safety rules are not in here.** Hyprfall is built on Freefall 0.3.2 and earlier work, and Freefall has become stricter since. What Freefall refuses today and Hyprfall does not:
+  - some spellings of deleting everything, such as `rm -r -f ~`, `rm --recursive --force ~`, `find ~ -delete`, or `rm` hidden in nested command substitutions. The common spellings, such as `rm -rf ~`, are refused.
+  - downloading a script to a file and running it in the same line, or piping it to a shell through `parallel` and a few other programs. `curl … | sh` is refused.
+
+  Such a line can still bring up a question, as other commands in a terminal do, but not if you asked for it or have set terminal commands to "never ask". There is no plan or date for taking these rules over. If you need them, use Freefall itself.
+- **Leave `hyprfall serve` on this computer.** With `--host` it listens to other computers without asking them for a token; Freefall's newer version does not allow that. `hyprfall talk` does not use it.
 - **What leaves the computer** is in the [README](README.md#privacy).
 
 The rest of this page is Freefall's own, about the code the two share and the Mac and Windows apps.
